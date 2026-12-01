@@ -13,7 +13,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import EntityDescription
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry  # type: ignore[import-untyped]
 
 from custom_components.ramses_cc.const import DOMAIN
 from custom_components.ramses_cc.coordinator import RamsesCoordinator
