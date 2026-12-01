@@ -10,27 +10,11 @@ from unittest.mock import patch
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.syrupy import (  # type: ignore[import-untyped]
-    HomeAssistantSnapshotExtension,
-)
-from syrupy.assertion import SnapshotAssertion
 
 try:
     from ..virtual_rf import VirtualRf
 except (ImportError, ModuleNotFoundError):
     VirtualRf = None  # Windows: pty/termios unavailable
-
-
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(
-    enable_custom_integrations: Any,
-) -> Generator[None]:
-    """Automatically enable custom integrations for all tests.
-
-    :param enable_custom_integrations: The fixture to enable.
-    :yield: None.
-    """
-    yield
 
 
 @pytest.fixture(autouse=True)
@@ -55,17 +39,6 @@ def auto_clear_notification_state() -> Generator[None]:
     notifications._active.clear()
     yield
     notifications._active.clear()
-
-
-# NOTE: ? workaround for: https://github.com/MatthewFlamm/pytest-homeassistant-custom-component/issues/198
-@pytest.fixture  # not loading from pytest_homeassistant_custom_component.plugins
-def snapshot(snapshot: SnapshotAssertion) -> SnapshotAssertion:
-    """Return snapshot assertion fixture with the Home Assistant extension.
-
-    :param snapshot: The base snapshot fixture.
-    :return: SnapshotAssertion with HA extension.
-    """
-    return snapshot.use_extension(HomeAssistantSnapshotExtension)
 
 
 @pytest.fixture(autouse=True)

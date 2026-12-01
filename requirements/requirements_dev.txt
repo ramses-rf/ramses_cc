@@ -4,10 +4,11 @@
 # requirements (dependencies) are in manifest.json
 # - pip list | grep -E 'ramses|serial'
 
-    aiousbwatcher         >= 1.1.2                 # as per: manifest.json latest: 1.1.2
     aioesphomeapi         >= 46.22.0               # required by config_flow > homeassistant.components.usb
+    aiohasupervisor       >= 0.11.0                # required by config_flow > homeassistant.components.usb/.mqtt
+    aiousbwatcher         >= 1.1.2                 # as per: manifest.json latest: 1.1.2
     pyserial-asyncio-fast >= 0.16                  # as per: manifest.json latest: 0.16
-    ramses-rf             == 0.61.4                # as per: manifest.json latest:
+    ramses-rf             == 0.61.4                # as per: manifest.json
     # pycares               == 5.0.1               # ha_cc 2026.2: aiodns 4.0.0: pycares==5.0.1=latest
                                                    # (ha_cc 2025.12: aiodns 3.5.0 was not compatible with pycares 5.x)
     serialx               >= 1.15.1                # required by config_flow > homeassistant.components.usb, see issue #623
@@ -24,7 +25,7 @@
     types-PyYAML >= 6.0.12.20261122
     probatio >= 0.13.0
 
-# used for testing (incl. HA, pytest*, syrupy, voluptuous, etc.)
+# used for testing (incl. HA, pytest*, syrupy, probatio, etc.)
 # - pytest
-    # coverage >= ... included in next item
-    pytest_homeassistant_custom_component == 0.13.375  # pin here or GH workflows may use betas, stay < 1 week
+    coverage >= 7.18.0
+    pytest_homeassistant == 2026.11.3  # pin here or GH workflows may use betas, stay < 1 week

@@ -13,7 +13,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import EntityDescription
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry  # type: ignore[import-untyped]
 
 from custom_components.ramses_cc.const import DOMAIN
 from custom_components.ramses_cc.coordinator import RamsesCoordinator
@@ -492,13 +492,13 @@ async def test_main_device_with_suggested_area(
     # Assert
     dev_info = mock_coordinator.device_info_cache.get("02:123456_99")
     assert dev_info is not None
-    assert dev_info.get("suggested_area") == "Living Room"
+    assert dev_info.suggested_area == "Living Room"
 
     device_entry = dev_reg.async_get_device_by_identifier(
         (DOMAIN, "02:123456_99"), mock_config_entry.entry_id
     )
     assert device_entry is not None
-    assert device_entry.suggested_area == "Living Room"
+    assert device_entry.area_id == "living_room"
 
 
 async def test_backward_compatibility_fallback_child_and_hvac(

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from homeassistant.util.json import JsonObjectType
 from homeassistant.util.yaml import parse_yaml
-from pytest_homeassistant_custom_component.common import (  # type: ignore[import-untyped]
+from pytest_homeassistant.common import (  # type: ignore[import-untyped]
     load_fixture,
     load_json_object_fixture,
 )
@@ -34,7 +34,7 @@ def load_yaml_object_fixture(
 
 
 @patch(
-    "pytest_homeassistant_custom_component.common.get_fixture_path",
+    "pytest_homeassistant.common.get_fixture_path",
     get_fixture_path,
 )
 def configuration_fixture(instance: str) -> dict[str, Any]:
@@ -48,7 +48,7 @@ def configuration_fixture(instance: str) -> dict[str, Any]:
 
 
 @patch(
-    "pytest_homeassistant_custom_component.common.get_fixture_path",
+    "pytest_homeassistant.common.get_fixture_path",
     get_fixture_path,
 )
 def storage_fixture(instance: str) -> JsonObjectType:

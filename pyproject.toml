@@ -30,12 +30,12 @@
 ### pytest ###########################################################################
 
 [tool.pytest.ini_options]
-  asyncio_default_fixture_loop_scope = "function"
   asyncio_mode = "auto"
-
-  testpaths = [
-    "tests/"
-  ]
+  asyncio_default_fixture_loop_scope = "function"
+  # Let Home Assistant install its httpx alias before respx is imported.
+  #  addopts = "-p no:respx"
+  #  pythonpath = ["."]
+  testpaths = ["tests"]
 
   # Kill hanging tests after 60 seconds
   # Without this, a hung test runs for 6 hours until GitHub Actions
