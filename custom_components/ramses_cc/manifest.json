@@ -13,11 +13,10 @@
     "loggers": ["ramses_rf"],
     "quality_scale": "silver",
     "requirements": [
-      "aioesphomeapi>=46.6.0",
       "aiousbwatcher>=1.1.2",
       "pyserial-asyncio-fast>=0.16",
       "ramses-rf==0.61.4",
-      "serialx>=1.11.0"
+      "serialx>=1.15.1"
     ],
     "single_config_entry": true,
     "version": "0.61.4"
