@@ -4,7 +4,7 @@
 # requirements (dependencies) are in manifest.json
 # - pip list | grep -E 'ramses|serial'
 
-    aioesphomeapi         >= 46.22.0               # required by config_flow > homeassistant.components.usb
+    aioesphomeapi         >= 46.31.0               # required by config_flow > homeassistant.components.usb
     aiohasupervisor       >= 0.11.0                # required by config_flow > homeassistant.components.usb/.mqtt
     aiousbwatcher         >= 1.1.2                 # as per: manifest.json latest: 1.1.2
     pyserial-asyncio-fast >= 0.16                  # as per: manifest.json latest: 0.16
