@@ -309,7 +309,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: RamsesConfigEntry
-) -> bool:
+) -> None:
     """Create a ramses_rf (RAMSES_II)-based system."""
     _LOGGER.debug("Setting up entry %s...", entry.entry_id)
 
@@ -318,7 +318,7 @@ async def async_setup_entry(
     # Check if this entry is already set up
     if getattr(entry, "runtime_data", None) is not None:
         _LOGGER.debug("Entry %s is already set up", entry.entry_id)
-        return True
+        return
 
     healed_options = _healed_serial_port_options(
         {**entry.options},
@@ -399,8 +399,6 @@ async def async_setup_entry(
     entry.async_on_unload(entry.add_update_listener(async_update_listener))
 
     _LOGGER.debug("Successfully set up entry %s", entry.entry_id)
-
-    return True
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

@@ -239,7 +239,7 @@ async def test_setup_entry_assigns_runtime_data(
     ):
         from custom_components.ramses_cc import async_setup_entry
 
-        assert await async_setup_entry(hass, entry) is True
+        assert await async_setup_entry(hass, entry) is None
         assert entry.runtime_data is mock_coordinator
         mock_coordinator.async_setup.assert_awaited_once()
         mock_coordinator.async_start.assert_awaited_once()
@@ -276,7 +276,7 @@ async def test_zero_hass_data_dependency(
             async_unload_entry,
         )
 
-        assert await async_setup_entry(hass, entry) is True
+        assert await async_setup_entry(hass, entry) is None
         assert DOMAIN not in hass.data
         assert entry.runtime_data is mock_coordinator
 
@@ -330,7 +330,7 @@ async def test_setup_entry_transport_error(
             "async_forward_entry_setups",
             AsyncMock(),
         ):
-            assert await async_setup_entry(hass, entry) is True
+            assert await async_setup_entry(hass, entry) is None
         mock_coordinator.async_setup.assert_awaited_once()
         assert entry.runtime_data is mock_coordinator
 
@@ -366,7 +366,7 @@ async def test_setup_entry_start_failure_leaves_runtime_data_unset(
 
         mock_coordinator.async_setup.reset_mock()
         mock_coordinator.async_start.reset_mock(side_effect=True)
-        assert await async_setup_entry(hass, entry) is True
+        assert await async_setup_entry(hass, entry) is None
 
     mock_coordinator.async_setup.assert_awaited_once()
     mock_coordinator.async_start.assert_awaited_once()
@@ -416,7 +416,7 @@ async def test_setup_entry_already_setup(
     from custom_components.ramses_cc import async_setup_entry
 
     # Should return True immediately without re-instantiating coordinator
-    assert await async_setup_entry(hass, entry) is True
+    assert await async_setup_entry(hass, entry) is None
 
 
 async def test_async_update_listener(hass: HomeAssistant) -> None:

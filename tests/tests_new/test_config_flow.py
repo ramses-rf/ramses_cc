@@ -108,11 +108,11 @@ def bypass_setup_fixture() -> Iterator[None]:
     with (
         patch(
             "custom_components.ramses_cc.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
         patch(
             "custom_components.ramses_cc.async_unload_entry",
-            return_value=True,
+            return_value=None,
         ),
         patch(
             "custom_components.ramses_cc.config_flow.BaseRamsesFlow._async_validate_port_connection",
@@ -1836,7 +1836,7 @@ async def test_choose_serial_port_defaults(hass: HomeAssistant) -> None:
 async def test_import_flow(hass: HomeAssistant) -> None:
     """Test the import flow from configuration.yaml (Lines 630-639)."""
     with patch(
-        "custom_components.ramses_cc.async_setup_entry", return_value=True
+        "custom_components.ramses_cc.async_setup_entry", return_value=None
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -9804,7 +9804,7 @@ async def test_import_flow_known_list_migration(hass: HomeAssistant) -> None:
     """The import flow migrates known_list traits into the schema."""
     with patch(
         "custom_components.ramses_cc.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
