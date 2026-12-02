@@ -661,11 +661,11 @@ async def async_update_listener(
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: RamsesConfigEntry
-) -> bool:
+) -> None:
     """Unload a config entry."""
     coordinator: RamsesCoordinator = entry.runtime_data
     if not await coordinator.async_unload_platforms():
-        return False
+        return
 
     # Only remove domain-level services registered in
     # async_register_domain_services. Entity platform services (registered
@@ -702,8 +702,6 @@ async def async_unload_entry(
     await hass.config_entries.async_unload_platforms(
         entry, PLATFORMS
     )  # for Events
-
-    return True
 
 
 async def async_remove_config_entry_device(
