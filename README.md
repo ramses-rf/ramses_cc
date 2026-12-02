@@ -26,6 +26,7 @@ The library requires a USB-to-RF device, either a Honeywell HGI80 (rare, expensi
 Our [Code of Conduct](CODE_OF_CONDUCT.md) applies to all use of this repository and the code it creates.
 Follow the [AI_POLICY](AI_POLICY.md) for any use of LLMs for both coding and communicating.
 
+<!-- ha-marketplace:exclude-start -->
 ## Prerequisites
 
 1. Install Home Assistant and ensure you are running HA Core 2026.9.0 or later.
@@ -51,6 +52,17 @@ See detailed installation steps in the ramses_cc Wiki > [Installation](https://g
 1. Copy the `custom_components/ramses_cc/` folder from this repository into your `custom_components/` directory.
 2. Restart Home Assistant.
 3. To update, repeat steps 1-2.
+
+## Removal
+
+1. Go to **Settings** > **Devices & Services**.
+2. Find the **ramses_rf** integration and select it.
+3. Click **Delete** to remove the config entry and all its entities.
+4. If installed via HACS, optionally remove it from HACS > **Integrations**.
+5. If installed manually, delete the `custom_components/ramses_cc/` folder.
+6. Restart Home Assistant.
+
+<!-- ha-marketplace:exclude-end -->
 
 ### Configuration
 
@@ -83,15 +95,6 @@ See detailed installation steps in the ramses_cc Wiki > [Installation](https://g
 | `known_list` | Dictionary | `{}` | Explicit list of authorized device IDs and optional device class / faked traits. |
 | `block_list` | Dictionary | `{}` | Explicit list of device IDs to ignore/block from discovery and packet processing. |
 | `system_schema` | Dictionary | `{}` | Declarative schema defining controller (CTL), heating/cooling zones, and ventilation topology. |
-
-## Removal
-
-1. Go to **Settings** > **Devices & Services**.
-2. Find the **ramses_rf** integration and select it.
-3. Click **Delete** to remove the config entry and all its entities.
-4. If installed via HACS, optionally remove it from HACS > **Integrations**.
-5. If installed manually, delete the `custom_components/ramses_cc/` folder.
-6. Restart Home Assistant.
 
 ## Actions
 
