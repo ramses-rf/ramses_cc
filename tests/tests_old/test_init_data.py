@@ -87,6 +87,18 @@ TEST_CONFIG = {
         },
         "underfloor_heating": {},
         "zones": {
+            "00": {
+                "_name": None,
+                "actuators": [],
+                "class": None,
+                "sensor": None,
+            },
+            "01": {
+                "_name": None,
+                "actuators": [],
+                "class": None,
+                "sensor": None,
+            },
             "02": {
                 "class": "radiator_valve",
                 "sensor": "34:092243",
@@ -121,6 +133,18 @@ TEST_CONFIG_ENTRY = {
             },
             "underfloor_heating": {},
             "zones": {
+                "00": {
+                    "_name": None,
+                    "actuators": [],
+                    "class": None,
+                    "sensor": None,
+                },
+                "01": {
+                    "_name": None,
+                    "actuators": [],
+                    "class": None,
+                    "sensor": None,
+                },
                 "02": {
                     "class": "radiator_valve",
                     "sensor": "34:092243",
