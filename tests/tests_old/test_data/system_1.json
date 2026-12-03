@@ -9,6 +9,18 @@
         },
         "underfloor_heating": {},
         "zones": {
+            "00": {
+               "_name": null,
+               "actuators": [],
+               "class": null,
+               "sensor": null
+            },
+            "01": {
+               "_name": null,
+               "actuators": [],
+               "class": null,
+               "sensor": null
+            },
             "02": {
                 "_name": "Kitchen",
                 "class": "radiator_valve",
