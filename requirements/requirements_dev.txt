@@ -25,4 +25,4 @@
 # used for testing (incl. HA, pytest*, syrupy, probatio, etc.)
 # - pytest
     coverage >= 7.18.0
-    pytest_homeassistant == 2026.11.3  # pin here or GH workflows may use betas, stay < 1 week
+    pytest_homeassistant == 2026.12.0  # pin here or GH workflows may use betas, stay < 1 week
