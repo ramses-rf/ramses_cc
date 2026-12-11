@@ -7,7 +7,7 @@
     aiohasupervisor       >= 0.11.0                # required by config_flow > homeassistant.components.usb/.mqtt
     aiousbwatcher         >= 1.1.2                 # as per: manifest.json latest: 1.1.2
     pyserial-asyncio-fast >= 0.16                  # as per: manifest.json latest: 0.16
-    ramses-rf             == 0.61.5                # as per: manifest.json
+    ramses-rf             == 0.61.6                # as per: manifest.json
     serialx               >= 1.15.1                # required by config_flow > homeassistant.components.usb, see issue #623
 
 # libraries required for development (lint/type/test)...
@@ -23,6 +23,5 @@
     probatio >= 0.13.0
 
 # used for testing (incl. HA, pytest*, syrupy, probatio, etc.)
-# - pytest
     coverage >= 7.18.0
-    pytest_homeassistant == 2026.11.3  # pin here or GH workflows may use betas, stay < 1 week
+    pytest_homeassistant == 2026.12.2  # pin here or GH workflows may use betas, stay < 1 week
