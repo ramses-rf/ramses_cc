@@ -23,6 +23,7 @@ from homeassistant.exceptions import (
     ServiceValidationError,
 )
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.typing import UNDEFINED
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import (  # type: ignore[import-untyped]
     MockConfigEntry,
@@ -6951,12 +6952,12 @@ async def test_async_update_device_ufh_circuit_metadata_and_parent(
     # Assert
     dev_info = mock_coordinator.device_info_cache.get("02:123456_00")
     assert dev_info is not None
-    assert dev_info["name"] == "Kitchen Diner Circuit 00"
+    assert dev_info.name == "Kitchen Diner Circuit 00"
     assert (
-        dev_info["parent_device_id"]
+        dev_info.parent_device_id
         == mock_registry.async_get_device_by_identifier.return_value.id
     )
-    assert dev_info.get("suggested_area") == "Kitchen Diner"
+    assert dev_info.suggested_area == "Kitchen Diner"
     call_kwargs = mock_registry.async_get_or_create_child.call_args[1]
     assert (
         call_kwargs["parent_device_id"]
@@ -7024,20 +7025,20 @@ async def test_async_update_device_ufh_circuit_async_zone_name_and_fallbacks(
     # Assert Case 1: Async zone name resolved
     info_bound = mock_coordinator.device_info_cache.get("02:123456_01")
     assert info_bound is not None
-    assert info_bound["name"] == "Living Room Circuit 01"
-    assert info_bound.get("suggested_area") == "Living Room"
+    assert info_bound.name == "Living Room Circuit 01"
+    assert info_bound.suggested_area == "Living Room"
 
     # Assert Case 2: Unbound fallback
     info_unbound = mock_coordinator.device_info_cache.get("02:123456_02")
     assert info_unbound is not None
-    assert info_unbound["name"] == "UFH Circuit 02:123456_02"
-    assert info_unbound.get("suggested_area") is None
+    assert info_unbound.name == "UFH Circuit 02:123456_02"
+    assert info_unbound.suggested_area is UNDEFINED
 
     # Assert Case 3: Zone name None fallback
     info_none = mock_coordinator.device_info_cache.get("02:123456_03")
     assert info_none is not None
-    assert info_none["name"] == "UFH Circuit 02:123456_03"
-    assert info_none.get("suggested_area") is None
+    assert info_none.name == "UFH Circuit 02:123456_03"
+    assert info_none.suggested_area is UNDEFINED
 
 
 async def test_async_update_device_ufh_circuit_model_fallback_registration(
@@ -7096,14 +7097,14 @@ async def test_async_update_device_ufh_circuit_model_fallback_registration(
     # Assert
     info_bound = mock_coordinator.device_info_cache.get("02:123456_05")
     assert info_bound is not None
-    assert info_bound["name"] == "Playroom Circuit 05"
-    assert info_bound["model"] == "UFH Circuit 05 (Playroom)"
-    assert info_bound.get("suggested_area") == "Playroom"
+    assert info_bound.name == "Playroom Circuit 05"
+    assert info_bound.model == "UFH Circuit 05 (Playroom)"
+    assert info_bound.suggested_area == "Playroom"
 
     info_unbound = mock_coordinator.device_info_cache.get("02:123456_06")
     assert info_unbound is not None
-    assert info_unbound["name"] == "UFH Circuit 02:123456_06"
-    assert info_unbound["model"] == "UFH Circuit 06"
+    assert info_unbound.name == "UFH Circuit 02:123456_06"
+    assert info_unbound.model == "UFH Circuit 06"
 
 
 async def test_async_update_device_ufh_circuit_future_parent_device(
@@ -7139,7 +7140,7 @@ async def test_async_update_device_ufh_circuit_future_parent_device(
     # Assert
     dev_info = mock_coordinator.device_info_cache.get("02:123456_00")
     assert dev_info is not None
-    assert dev_info["via_device"] == (DOMAIN, "02:123456")
+    assert dev_info.via_device == (DOMAIN, "02:123456")
 
 
 async def test_coordinator_connection_state_logging(
