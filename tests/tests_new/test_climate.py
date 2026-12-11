@@ -11,6 +11,7 @@ from homeassistant.components.climate.const import (
     FAN_OFF,
     PRESET_AWAY,
     PRESET_NONE,
+    ClimateEntityFeature,
     HVACAction,
     HVACMode,
 )
@@ -2405,6 +2406,30 @@ async def test_hvac_async_set_hvac_mode(
     # Act & Assert - Invalid mode (e.g. HEAT) raises ServiceValidationError
     with pytest.raises(ServiceValidationError, match="invalid_hvac_mode"):
         await hvac.async_set_hvac_mode(HVACMode.HEAT)
+
+
+async def test_hvac_turn_on_off(
+    mock_coordinator: MagicMock, mock_description: MagicMock
+) -> None:
+    """The power button (turn_on/turn_off) maps to the AUTO/OFF HVAC modes."""
+    # Arrange
+    mock_device = MagicMock(spec=HvacVentilator)
+    mock_device.id = "30:123456"
+    hvac = RamsesHvac(mock_coordinator, mock_device, mock_description)
+    hvac.async_set_hvac_mode = AsyncMock()
+
+    # Assert - HA only accepts climate.turn_on/turn_off with these features
+    assert hvac.supported_features & ClimateEntityFeature.TURN_ON
+    assert hvac.supported_features & ClimateEntityFeature.TURN_OFF
+
+    # Act & Assert - turn_off
+    await hvac.async_turn_off()
+    hvac.async_set_hvac_mode.assert_awaited_once_with(HVACMode.OFF)
+
+    # Act & Assert - turn_on
+    hvac.async_set_hvac_mode.reset_mock()
+    await hvac.async_turn_on()
+    hvac.async_set_hvac_mode.assert_awaited_once_with(HVACMode.AUTO)
 
 
 async def test_zone_get_set_schedule_exceptions(

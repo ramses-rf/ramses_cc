@@ -1298,6 +1298,8 @@ class RamsesHvac(RamsesEntity, ClimateEntity):
     _attr_preset_modes: list[str] | None = None
     _attr_supported_features: ClimateEntityFeature = (
         ClimateEntityFeature.FAN_MODE
+        | ClimateEntityFeature.TURN_ON
+        | ClimateEntityFeature.TURN_OFF
     )
     _attr_temperature_unit: str = UnitOfTemperature.CELSIUS
     # deprecated name kept as an alias for HA < 2026.11 (issue 1394)
