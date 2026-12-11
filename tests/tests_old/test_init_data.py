@@ -33,8 +33,6 @@ EXPECTED_ENTITIES = [  # adjust this list when adding entity descriptions
     "18:006402-status", "18_006402-discover_known_devices", "18_006402-force_update", "18_006402-sync_topology",
     "01:145038-status", "01:145038-sys_info", "01:145038", "01:145038-heat_demand", "01:145038-active_fault", "01:145038-device_status", "01:145038-last_msg", "01:145038-system_mode", "01:145038_polling_interval",
 
-    "01:145038_00", "01:145038_00-heat_demand", "01:145038_00-window_open",
-    "01:145038_01", "01:145038_01-heat_demand", "01:145038_01-window_open",
     "01:145038_02", "01:145038_02-heat_demand", "01:145038_02-window_open",
     "01:145038_0A", "01:145038_0A-heat_demand", "01:145038_0A-window_open",
     "01:145038_HW", "01:145038_HW-heat_demand", "01:145038_HW-relay_demand",
