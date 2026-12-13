@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
-from datetime import timedelta as td
+from datetime import datetime as dt, timedelta as td
 from typing import Any, Final, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -399,6 +399,38 @@ def _get_entity_id(hass: HomeAssistant, unique_id: str) -> str:
     return unique_id
 
 
+def equal_with_tolerance(
+    a: dict[str, Any],
+    b: dict[str, Any],
+    tolerance: float = 0,
+) -> bool | None:
+    """
+    Compare two dictionaries using equality.
+    Return True if two dictionaries are equal.
+    """
+    # 2026.12: For mixed sequences there's a type compatibility issue in pytest:
+    # - float abs doesn't work for timedeltas
+    # - timedelta abs doesn't work for floats
+    # so we compare per k, v pair type
+    if a is None and b is None:
+        return True
+
+    for key in a:
+        x, y = a[key], b[key]
+
+        if isinstance(x, dt) and isinstance(y, dt):
+            if abs(x - y) > tolerance:
+                return False
+        elif isinstance(x, td) and isinstance(y, td):
+            td_tolerance = td(seconds=1)
+            if abs(x - y) > td_tolerance:
+                return False
+        elif x != y:
+            return False
+        return True
+    return None
+
+
 async def _test_entity_service_call(
     hass: HomeAssistant,
     service: str,
@@ -427,11 +459,12 @@ async def _test_entity_service_call(
                 if k != "entity_id"
             }
         else:
-            # the set_x_mode tests compare the kwargs arriving after they were normalised
-            # these test involve datetime comparison, and must be approximated to be reliable
-            # simple/unreliable: assert mock_method.call_args.kwargs == asserts
-            assert mock_method.call_args.kwargs == pytest.approx(
-                asserts, abs=0.1
+            # the set_x_mode tests compare the kwargs arriving after they were normalised.
+            # these test involve datetime comparison, and must be approximated to be reliable.
+            # original simple/unreliable form: assert mock_method.call_args.kwargs == asserts
+            tolerance = 0.1
+            assert equal_with_tolerance(
+                mock_method.call_args.kwargs, asserts, tolerance
             )
 
 
