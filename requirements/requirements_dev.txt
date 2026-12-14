@@ -14,7 +14,7 @@
 # - pip list | grep -E 'prek|ruff|mypy|types-|probatio'
 
 # used for development (linting)
-    prek == 0.6.0
+    prek == 0.6.1
     ruff >= 0.17.7                                 # See also: pre-commit-config.yaml
 
 # used for development (typing)
