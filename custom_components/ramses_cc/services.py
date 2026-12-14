@@ -397,6 +397,13 @@ class RamsesServiceHandler:
                 f"Unexpected error during binding for {device.id}: {err}"
             ) from err
 
+        # A faked REM bound to a FAN: let the FAN use it right away
+        fan_id = self._coordinator.fan_handler._fan_bound_to_remote.get(
+            str(device.id)
+        )
+        if fan_id:
+            await self._async_apply_fan_binding(fan_id)
+
         # Schedule a refresh (DataUpdateCoordinator pattern)
         self._schedule_refresh_later()
 
@@ -1953,6 +1960,27 @@ class RamsesServiceHandler:
         await self.async_discover_known_devices(
             _MockServiceCall({"device_id": device_id})
         )
+
+        await self._async_apply_fan_binding(bound_to)
+
+    async def _async_apply_fan_binding(self, fan_id: str) -> None:
+        """Make a FAN use a newly added or bound REM without a reload.
+
+        ``add_faked_rem`` only writes the schema, and the FAN registers
+        its bound REMs (``add_bound_device``) when it is set up, so until
+        a reload ``get_bound_rem()`` returned None: set_fan_param had no
+        source and the Reset filter counter button was never created.
+        Re-run the FAN's binding setup and re-announce it to the button
+        platform (the button is deduplicated there).
+
+        :param fan_id: The FAN the REM is bound to.
+        """
+        fan = self._coordinator.get_device(fan_id)
+        if not isinstance(fan, HvacVentilator):
+            return
+        fan_handler = self._coordinator.fan_handler
+        await fan_handler.setup_fan_bound_devices(fan)
+        fan_handler.create_button_entities(fan)
 
     def hgi_removal_refusal(
         self, device_id: str, schema: dict[str, Any]
