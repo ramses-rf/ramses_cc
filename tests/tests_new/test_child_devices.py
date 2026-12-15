@@ -13,6 +13,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import EntityDescription
+from homeassistant.helpers.typing import UNDEFINED
 from pytest_homeassistant.common import MockConfigEntry  # type: ignore[import-untyped]
 
 from custom_components.ramses_cc.const import DOMAIN
@@ -78,9 +79,9 @@ async def test_zone_registered_as_child_of_tcs(
     # Assert
     cached_info = mock_coordinator.device_info_cache.get("01:123456_01")
     assert cached_info is not None
-    assert cached_info["identifiers"] == {(DOMAIN, "01:123456_01")}
-    assert cached_info["name"] == "Living Room"
-    assert cached_info["parent_device_id"] == parent_tcs_entry.id
+    assert cached_info.identifiers == {(DOMAIN, "01:123456_01")}
+    assert cached_info.name == "Living Room"
+    assert cached_info.parent_device_id == parent_tcs_entry.id
 
     child_entry = dev_reg.async_get_child_device_by_identifier(
         (DOMAIN, "01:123456_01"), mock_config_entry.entry_id
@@ -119,9 +120,9 @@ async def test_unnamed_zone_fallback_to_friendly_name(
     # Assert
     cached_info = mock_coordinator.device_info_cache.get("01:123456_04")
     assert cached_info is not None
-    assert cached_info["identifiers"] == {(DOMAIN, "01:123456_04")}
-    assert cached_info["name"] == "Zone 4"
-    assert cached_info["parent_device_id"] == parent_tcs_entry.id
+    assert cached_info.identifiers == {(DOMAIN, "01:123456_04")}
+    assert cached_info.name == "Zone 4"
+    assert cached_info.parent_device_id == parent_tcs_entry.id
 
     child_entry = dev_reg.async_get_child_device_by_identifier(
         (DOMAIN, "01:123456_04"), mock_config_entry.entry_id
@@ -152,9 +153,9 @@ async def test_controller_device_registration_and_model(
     # Assert
     ctl_info = mock_coordinator.device_info_cache.get("01:088175")
     assert ctl_info is not None
-    assert ctl_info["name"] == "Controller 01:088175"
-    assert ctl_info["model"] == "Controller"
-    assert ctl_info.get("manufacturer") is None
+    assert ctl_info.name == "Controller 01:088175"
+    assert ctl_info.model == "Controller"
+    assert ctl_info.manufacturer is None
 
     ctl_entry = dev_reg.async_get_device_by_identifier(
         (DOMAIN, "01:088175"), mock_config_entry.entry_id
@@ -207,10 +208,10 @@ async def test_ufh_circuit_registered_as_child_of_ufc(
     # Assert
     cached_info = mock_coordinator.device_info_cache.get("02:222222_00")
     assert cached_info is not None
-    assert cached_info["identifiers"] == {(DOMAIN, "02:222222_00")}
-    assert cached_info["name"] == "Kitchen Circuit 00"
-    assert cached_info["parent_device_id"] == parent_ufc_entry.id
-    assert cached_info.get("suggested_area") == "Kitchen"
+    assert cached_info.identifiers == {(DOMAIN, "02:222222_00")}
+    assert cached_info.name == "Kitchen Circuit 00"
+    assert cached_info.parent_device_id == parent_ufc_entry.id
+    assert cached_info.suggested_area == "Kitchen"
     assert (
         "CHILD UFH Circuit 00 (Kitchen) parent_device_id SET to" in caplog.text
     )
@@ -297,14 +298,16 @@ async def test_entity_device_info_property_resolves_child_info(
 
     # Assert
     assert resolved_info is not None
-    assert resolved_info["identifiers"] == {(DOMAIN, "01:999999_01")}
-    assert resolved_info["parent_device_id"] == parent_entry.id
+    assert resolved_info.identifiers == {(DOMAIN, "01:999999_01")}
+    assert resolved_info.parent_device_id == parent_entry.id
 
-    # Simulate EntityPlatform linking entity device_info to registry
+    # Simulate EntityPlatform linking entity's DeviceInfo to registry
     res = dev_reg.async_get_or_create_child(
         config_entry_id=mock_config_entry.entry_id,
-        **cast(dr.ChildDeviceInfo, resolved_info),
+        **cast(dr.ChildDeviceInfo, resolved_info.as_dict()),
     )
+    # can't cast DeviceInfo TO ChildDeviceInfo, nor to a dict
+    # dr will promote class as soon as parent_id is set
     assert res.parent_device_id == parent_entry.id
 
 
@@ -342,13 +345,11 @@ async def test_standalone_devices_remain_main_devices(
     # Assert
     trv_info = mock_coordinator.device_info_cache.get("04:111111")
     assert trv_info is not None
-    assert "parent_device_id" not in trv_info
-    assert "via_device" not in trv_info
+    assert trv_info.via_device is UNDEFINED
 
     rem_info = mock_coordinator.device_info_cache.get("37:222222")
     assert rem_info is not None
-    assert "parent_device_id" not in rem_info
-    assert "via_device" not in rem_info
+    assert rem_info.via_device is UNDEFINED
 
     # Verify they were created as standard devices in device registry
     trv_entry = dev_reg.async_get_device_by_identifier(
@@ -364,7 +365,7 @@ async def test_standalone_devices_remain_main_devices(
 async def test_backward_compatibility_fallback(
     mock_coordinator: RamsesCoordinator,
 ) -> None:
-    """Verify fallback behavior when ChildDeviceInfo is unavailable (pre-2026.9)."""
+    """Verify fallback behaviour when ChildDeviceInfo is unavailable (pre-2026.9)."""
     # Arrange
     mock_tcs = MagicMock(spec=System)
     mock_tcs.id = "01:888888"
@@ -504,7 +505,7 @@ async def test_main_device_with_suggested_area(
 async def test_backward_compatibility_fallback_child_and_hvac(
     mock_coordinator: RamsesCoordinator,
 ) -> None:
-    """Verify fallback behavior for Child and DeviceHvac when ChildDeviceInfo is absent."""
+    """Verify fallback behaviour for Child and DeviceHvac when ChildDeviceInfo is absent."""
     # Arrange
     mock_parent = MagicMock()
     mock_parent.id = "01:333333"

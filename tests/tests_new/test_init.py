@@ -28,6 +28,7 @@ from custom_components.ramses_cc.const import (
     CONF_FRESH_START,
     CONF_SCHEMA,
     CONF_SEND_PACKET,
+    DEFAULT_PACKET_LOG_DIR,
     DOMAIN,
 )
 from ramses_tx import exceptions as exc
@@ -137,6 +138,10 @@ async def test_entities(
         if "file_name" in packet_log:
             file_prefix = packet_log.pop("file_name").split(".")[0]
             packet_log["packet_log_prefix"] = file_prefix
+        if "packet_log_path" not in packet_log:  # not expected
+            packet_log["packet_log_path"] = hass.config.path(
+                DEFAULT_PACKET_LOG_DIR
+            )
         if "rotate_backups" in packet_log:
             packet_log["packet_log_retention_days"] = packet_log.pop(
                 "rotate_backups"

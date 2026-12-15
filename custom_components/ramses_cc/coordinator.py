@@ -5075,6 +5075,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
                 )
                 if suggested_area is not None:
                     child_info["suggested_area"] = suggested_area
+                    # adds custom field, becomes data class
 
                 if self.device_info_cache.get(str(device.id)) == child_info:
                     return
