@@ -11,7 +11,11 @@ import pytest
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import (  # type: ignore[import-untyped]
     MockConfigEntry,
@@ -663,6 +667,7 @@ async def test_resolve_device_id_native_area_target(
 ) -> None:
     """Test resolving a device ID from a native HA area target."""
     # Create a device in an area
+    area_reg = ar.async_get(hass)
     dev_reg = dr.async_get(hass)
     config_entry = MockConfigEntry(domain=DOMAIN, entry_id="test_config")
     config_entry.add_to_hass(hass)
@@ -671,6 +676,7 @@ async def test_resolve_device_id_native_area_target(
         config_entry_id=config_entry.entry_id,
         identifiers={(DOMAIN, "01:555555")},
     )
+    area_reg.async_get_or_create("test_area")  # must exist in ar to connect
     dev_reg.async_update_device(device.id, area_id="test_area")
 
     data = {"area_id": ["test_area"]}
@@ -1467,10 +1473,10 @@ async def test_target_to_device_id_lists(
     mock_coordinator: RamsesCoordinator, hass: HomeAssistant
 ) -> None:
     """Test _target_to_device_id with lists of entity_ids and area_ids."""
-    # Setup registry
-    dr.async_get(hass)
-    ent_reg = er.async_get(hass)
+    # Setup registries
+    area_reg = ar.async_get(hass)
     dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
 
     config_entry = MockConfigEntry(domain=DOMAIN, entry_id="test")
     config_entry.add_to_hass(hass)
@@ -1479,6 +1485,7 @@ async def test_target_to_device_id_lists(
     dev1 = dev_reg.async_get_or_create(
         config_entry_id="test", identifiers={(DOMAIN, "01:111111")}
     )
+    area_reg.async_get_or_create("area1")  # must exist in ar to connect
     dev_reg.async_update_device(dev1.id, area_id="area1")
 
     # Create device 2 with entity
