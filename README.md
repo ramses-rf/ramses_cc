@@ -23,13 +23,15 @@ It uses the [ramses_rf](https://github.com/ramses-rf/ramses_rf) client library t
 
 The library requires a USB-to-RF device, either a Honeywell HGI80 (rare, expensive) or a USB/MQTT dongle running [ramses_esp](https://github.com/IndaloTech/ramses_esp) or [evofw3](https://github.com/ghoti57/evofw3), such as the one from [here](https://indalotech.co.uk/products/ramses_esp)) or your own ESP32-S3-WROOM-1 N16R8 with a CC1100 transponder.
 
+On top of this integration, the [ramses_extras](https://github.com/wimpie70/ramses_extras) integration optionally provides additional functionality (HVAC cards, logging filters etc.)
+
 Our [Code of Conduct](CODE_OF_CONDUCT.md) applies to all use of this repository and the code it creates.
 Follow the [AI_POLICY](AI_POLICY.md) for any use of LLMs for both coding and communicating.
 
 <!-- ha-marketplace:exclude-start -->
 ## Prerequisites
 
-1. Install Home Assistant and ensure you are running HA Core 2026.9.0 or later.
+1. Install Home Assistant and ensure you are running HA Core 2026.12.2 or later.
 2. Obtain a USB-to-RF transceiver — either a Honeywell HGI80 or a USB/MQTT/Zigbee dongle running [ramses_esp](https://github.com/IndaloTech/ramses_esp) or [evofw3](https://github.com/ghoti57/evofw3).
 3. Connect the transceiver to your Home Assistant host (USB) or network (MQTT).
 
@@ -37,13 +39,6 @@ Follow the [AI_POLICY](AI_POLICY.md) for any use of LLMs for both coding and com
 
 1. In HA, under Settings > Marketplace, search for **RAMSES RF** and click install.
 2. When an update is published, Marketplace will pop up a notification and allow one-click updates.
-
-### Before HA 2026.11.0
-
-1. Install the HACS integration in Home Assistant.
-2. Add `ramses_cc` as a custom repository in HACS.
-3. Search for **RAMSES RF** and install it.
-4. When an update is published, HACS will pop up a notification and allow one-click updates.
 
 See detailed installation steps in the ramses_cc Wiki > [Installation](https://github.com/ramses-rf/ramses_cc/wiki/1.-Installation)
 
@@ -173,5 +168,5 @@ Additionally, there are Home Assistant's built-in services for climate HEAT/HVAC
 
 ## More in the Wiki
 
-See the [ramses_cc wiki](https://github.com/ramses-rf/ramses_cc/wiki) for installation, configuration, troubleshooting, etc.
+See the [ramses_cc wiki](https://github.com/ramses-rf/ramses_cc/wiki) for installation, configuration, troubleshooting, automation examples etc.
 The Wiki [Config System Schema](https://github.com/ramses-rf/ramses_cc/wiki/2.1-Configuration-step-4:-Schemas) page explains the Passive Device Scan tool and Migrating from an earlier version.
