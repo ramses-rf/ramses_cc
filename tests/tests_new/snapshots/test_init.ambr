@@ -860,7 +860,6 @@
           <HVACMode.OFF: 'off'>,
           <HVACMode.HEAT: 'heat'>,
           <HVACMode.AUTO: 'auto'>,
-          <HVACMode.COOL: 'cool'>,
         ]),
         <EntityStateAttribute.ICON: 'icon'>: 'mdi:radiator',
         'id': '01:145038_00',

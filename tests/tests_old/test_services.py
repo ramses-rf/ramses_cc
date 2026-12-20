@@ -1331,6 +1331,7 @@ def mock_zone() -> MagicMock:
     device.reset_mode = AsyncMock()
     device.set_config = AsyncMock()
     device.reset_config = AsyncMock()
+    device.set_frost_mode = AsyncMock()
     # Mocks for properties
     device.temperature = 20.0
     device.setpoint = 21.0
@@ -1421,12 +1422,18 @@ async def test_zone_async_set_hvac_mode(
     await entity.async_set_hvac_mode(HVACMode.AUTO)
     mock_zone.reset_mode.assert_awaited_once()
 
-    # Test Heat (Set Permanent)
+    # Test Heat: the fixture zone already follows its schedule (reports
+    # HEAT), so re-applying HEAT is a no-op (issue 1432)
     mock_zone.reset_mode.reset_mock()
     await entity.async_set_hvac_mode(HVACMode.HEAT)
-    mock_zone.set_mode.assert_awaited_once_with(
-        mode=ZoneMode.PERMANENT, setpoint=25, until=None
-    )
+    mock_zone.set_mode.assert_not_awaited()
+    mock_zone.reset_mode.assert_not_awaited()
+
+    # Test Heat from a frost hold (OFF): returns to the schedule
+    mock_zone.mode = {"mode": ZoneMode.PERMANENT, "setpoint": 5.0}
+    await entity.async_set_hvac_mode(HVACMode.HEAT)
+    mock_zone.reset_mode.assert_awaited_once()
+    mock_zone.set_mode.assert_not_awaited()
 
 
 @patch(
