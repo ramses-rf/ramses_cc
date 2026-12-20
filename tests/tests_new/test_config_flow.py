@@ -6,6 +6,7 @@ options menu (OptionsFlow).
 
 import copy
 import json
+import logging
 from collections.abc import Callable, Iterator
 from datetime import timedelta as td
 from importlib.metadata import version
@@ -42,7 +43,10 @@ from custom_components.ramses_cc.config_flow import (
     BaseRamsesFlow,
     RamsesConfigFlow,
     RamsesOptionsFlowHandler,
+    device_owner_choices,
+    effective_device_owner,
     get_usb_ports,
+    owner_choices,
 )
 from custom_components.ramses_cc.const import (
     CONF_ADDITIONAL_PORTS,
@@ -3186,7 +3190,10 @@ async def test_review_discovered_accept_device(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         options={
             SZ_SERIAL_PORT: {SZ_PORT_NAME: "/dev/ttyUSB0"},
-            CONF_SCHEMA: {},
+            # The gateway's owner makes "henk" a valid per-device owner
+            # choice — non-HGI owners are constrained to gateway owners
+            # (issue 1482).
+            CONF_SCHEMA: {"18:000001": {"_owner": "henk"}},
         },
     )
     config_entry.add_to_hass(hass)
@@ -3523,6 +3530,9 @@ async def test_review_discovered_missing_class_per_device_owner(
             SZ_SERIAL_PORT: {SZ_PORT_NAME: "/dev/ttyUSB0"},
             CONF_SCHEMA: {
                 SZ_OWNER: "me",
+                # The gateway's owner makes "not-me" a valid per-device
+                # owner choice (issue 1482).
+                "18:000001": {"_owner": "not-me"},
                 "37:154519": {"remotes": []},
             },
         },
@@ -3852,7 +3862,7 @@ async def test_review_discovered_per_device_overrides_bulk(
     )
     assert result.get("type") == FlowResultType.CREATE_ENTRY
     mock_coord.discovery_manager.accept_device.assert_called_once_with(
-        "04:056053", owner=None, ctl_id=None
+        "04:056053", owner="me", ctl_id=None
     )
     mock_coord.discovery_manager.discard_device.assert_called_once_with(
         "04:056054"
@@ -3996,7 +4006,7 @@ async def test_review_discovered_bulk_none_per_device_still_works(
     )
     assert result.get("type") == FlowResultType.CREATE_ENTRY
     mock_coord.discovery_manager.accept_device.assert_called_once_with(
-        "04:056053", owner=None, ctl_id=None
+        "04:056053", owner="me", ctl_id=None
     )
     mock_coord.discovery_manager.discard_device.assert_called_once_with(
         "04:056054"
@@ -9947,3 +9957,91 @@ async def test_review_discovered_skip_zone_child_id_no_corruption(
     assert "00" in saved_schema["01:145038"][SZ_ZONES]
     # No invalid top-level composite key may be written
     assert "01:145038_00" not in saved_schema
+
+
+# ───────────────────────────────────────────────────────────────────────
+# Owner constraint helpers (issue 1482)
+# ───────────────────────────────────────────────────────────────────────
+
+
+def test_owner_choices_root_first_then_gateways() -> None:
+    """Root owner is the first/default choice, gateway owners follow."""
+    schema = {
+        SZ_OWNER: "myhome",
+        "18:000001": {"_owner": "myhome"},  # same as root — not duplicated
+        "18:000002": {"_owner": "neighbour"},
+        "04:111111": {"_owner": "ignored"},  # not a gateway
+    }
+    assert owner_choices(schema) == ["myhome", "neighbour"]
+
+
+def test_owner_choices_skips_disabled_and_skipped_gateways() -> None:
+    """Disabled/skipped gateways do not contribute owner choices."""
+    schema = {
+        SZ_OWNER: "me",
+        "18:000001": {"_owner": "gone", "_disabled": True},
+        "18:000002": {"_owner": "deferred", "_skipped": True},
+    }
+    assert owner_choices(schema) == ["me"]
+
+
+def test_owner_choices_default_me_without_root() -> None:
+    """With no root _owner the default choice is 'me'."""
+    assert owner_choices({}) == ["me"]
+
+
+def test_device_owner_choices_preserves_foreign_owner() -> None:
+    """A device's existing foreign owner stays representable."""
+    schema = {
+        SZ_OWNER: "me",
+        "04:111111": {"_owner": "neighbour"},
+    }
+    choices = device_owner_choices(schema, "04:111111")
+    assert choices == ["me", "neighbour"]
+    # Unknown devices get the plain gateway-owner list
+    assert device_owner_choices(schema, "04:999999") == ["me"]
+
+
+def test_effective_device_owner_coerces_invalid_to_root(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A non-HGI owner that is no gateway owner is coerced to root."""
+    with caplog.at_level(logging.WARNING):
+        result = effective_device_owner(
+            "04:111111", "typo-owner", "me", ["me", "neighbour"]
+        )
+    assert result == "me"
+    assert "not a gateway owner" in caplog.text
+
+
+def test_effective_device_owner_hgi_free_text() -> None:
+    """Gateways define owners freely — any non-empty name is kept."""
+    assert (
+        effective_device_owner("18:000001", "brandnew", "me", ["me"])
+        == "brandnew"
+    )
+
+
+def test_effective_device_owner_default_choice_follows_root() -> None:
+    """The first choice resolves to the root owner (rename propagates)."""
+    # schema root was "me", user renamed root to "myhome" in the same form
+    assert (
+        effective_device_owner("04:111111", "me", "myhome", ["me"]) == "myhome"
+    )
+    # empty input follows root as well
+    assert (
+        effective_device_owner("04:111111", "", "myhome", ["me"]) == "myhome"
+    )
+    assert (
+        effective_device_owner("04:111111", None, "myhome", ["me"]) == "myhome"
+    )
+
+
+def test_effective_device_owner_valid_gateway_owner_kept() -> None:
+    """A valid gateway owner is written verbatim for non-HGI devices."""
+    assert (
+        effective_device_owner(
+            "04:111111", "neighbour", "me", ["me", "neighbour"]
+        )
+        == "neighbour"
+    )
