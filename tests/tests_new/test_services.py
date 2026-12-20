@@ -39,6 +39,7 @@ from custom_components.ramses_cc.const import (
     SZ_TR_UNBOUND,
 )
 from custom_components.ramses_cc.coordinator import RamsesCoordinator
+from custom_components.ramses_cc.discovery import resolve_bound_ctl
 from custom_components.ramses_cc.helpers import (
     ha_device_id_to_ramses_device_id,
     ramses_device_id_to_ha_device_id,
@@ -6297,3 +6298,72 @@ async def test_set_polling_interval_service(
     mock_dev_valid.set_polling_interval.side_effect = None
     await handler.async_set_polling_interval(call)
     mock_dev_valid.set_polling_interval.assert_called_with(300)
+
+
+async def test_accept_discovered_device_prefers_bound_to_over_main_tcs(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """Regression test for issue 1480: placement must follow the binding.
+
+    A TRV bound to a controller that is NOT main_tcs must be placed under
+    the controller it is actually bound to (scan engine bound_to), not
+    under main_tcs.
+    """
+    handler = make_service_handler_with_discovery(mock_coordinator)
+
+    # scan entry: TRV bound to 01:999999, but main_tcs is 01:145038
+    scan_entry = make_mock_discovery_entry("04:056053")
+    scan_entry.device.bound_to = "01:999999"
+    mock_coordinator.discovery_manager.get_device.return_value = scan_entry
+    mock_coordinator.discovery_manager.accept_device.return_value = (
+        make_mock_discovery_entry("04:056053", schema_entry=None)
+    )
+    mock_coordinator.options[CONF_SCHEMA] = {
+        "main_tcs": "01:145038",
+        "01:145038": {"_class": "CTL"},
+        "01:999999": {"_class": "CTL"},
+    }
+
+    handler.async_discover_known_devices = AsyncMock()
+    call = MagicMock()
+    call.data = {"device_id": "04:056053"}
+    await handler.async_accept_discovered_device(call)
+
+    _, kwargs = mock_coordinator.discovery_manager.accept_device.call_args
+    assert kwargs["ctl_id"] == "01:999999"
+
+
+async def test_accept_discovered_device_falls_back_to_main_tcs(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """bound_to pointing at a controller not in the schema falls back."""
+    handler = make_service_handler_with_discovery(mock_coordinator)
+
+    scan_entry = make_mock_discovery_entry("04:056053")
+    scan_entry.device.bound_to = "01:999999"  # not in schema
+    mock_coordinator.discovery_manager.get_device.return_value = scan_entry
+    mock_coordinator.discovery_manager.accept_device.return_value = (
+        make_mock_discovery_entry("04:056053", schema_entry=None)
+    )
+    mock_coordinator.options[CONF_SCHEMA] = {
+        "main_tcs": "01:145038",
+        "01:145038": {"_class": "CTL"},
+    }
+
+    handler.async_discover_known_devices = AsyncMock()
+    call = MagicMock()
+    call.data = {"device_id": "04:056053"}
+    await handler.async_accept_discovered_device(call)
+
+    _, kwargs = mock_coordinator.discovery_manager.accept_device.call_args
+    assert kwargs["ctl_id"] == "01:145038"
+
+
+def test_resolve_bound_ctl() -> None:
+    """Unit tests for the resolver itself."""
+    schema = {"01:111111": {}, "main_tcs": "01:111111"}
+    assert resolve_bound_ctl("01:222222", schema) is None  # not in schema
+    assert resolve_bound_ctl("01:111111", schema) == "01:111111"
+    assert resolve_bound_ctl("23:111111", {"23:111111": {}}) == "23:111111"
+    assert resolve_bound_ctl("04:111111", schema) is None  # not a CTL prefix
+    assert resolve_bound_ctl(None, schema) is None

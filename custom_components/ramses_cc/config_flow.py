@@ -3805,7 +3805,7 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
             )
 
         # Get pending devices (status=new)
-        from .discovery import DiscoveryStatus
+        from .discovery import DiscoveryStatus, resolve_bound_ctl
 
         # Sync discovery metadata with the current schema before checking
         # for new devices.  This stashes schema_device_ids so that
@@ -3922,10 +3922,14 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                 config_schema[SZ_OWNER] = root_owner
                 changed = True
 
-            # Determine the CTL ID from the schema's main_tcs so that
-            # OTB/BDR devices are placed as appliance_control/hotwater_valve
-            # instead of orphans_heat when auto-generating schema entries.
-            ctl_id = (
+            # Determine the fallback CTL ID from the schema's main_tcs so
+            # that OTB/BDR devices are placed as appliance_control/
+            # hotwater_valve instead of orphans_heat when auto-generating
+            # schema entries.  Per device, the scan engine's bound_to —
+            # the controller the device is actually bound to — takes
+            # precedence when that controller is in the schema (issue
+            # 1480).
+            main_tcs_ctl = (
                 config_schema.get("main_tcs")
                 if isinstance(config_schema.get("main_tcs"), str)
                 else None
@@ -3994,6 +3998,10 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                     # Accept the device — this generates a schema entry.
                     # The metadata owner gets the same validated value that
                     # is written to the schema entry below (issue 1482).
+                    ctl_id = (
+                        resolve_bound_ctl(entry.device.bound_to, config_schema)
+                        or main_tcs_ctl
+                    )
                     accepted = coordinator.discovery_manager.accept_device(
                         device_id,
                         owner=effective_device_owner(

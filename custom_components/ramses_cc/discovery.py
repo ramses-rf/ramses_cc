@@ -257,6 +257,35 @@ class _SchemaOnlyDevice:
     confidence: str | None = None
 
 
+_CTL_ID_PREFIXES: Final = ("01:", "23:")
+
+
+def resolve_bound_ctl(
+    bound_to: str | None, schema: dict[str, Any]
+) -> str | None:
+    """Return ``bound_to`` when it is a controller already in the schema.
+
+    The scan engine's ``bound_to`` for zone devices (TRV/THM/RND) and
+    heat appliances is the controller they are actually bound to —
+    observed RF evidence.  It is a better placement key than the
+    schema's ``main_tcs``, which is just whichever controller was
+    accepted first (issue 1480).  The controller must already be in
+    the schema: placing under an unknown controller would create a
+    partial CTL entry without ``_class``.
+
+    :param bound_to: The scan engine's parent device ID, if any.
+    :param schema: The current config schema dict.
+    :return: The controller device ID, or None.
+    """
+    if (
+        bound_to
+        and bound_to.startswith(_CTL_ID_PREFIXES)
+        and bound_to in schema
+    ):
+        return bound_to
+    return None
+
+
 class DiscoveryManager:
     """Manages the passive device scan for ramses_cc.
 
@@ -2357,9 +2386,8 @@ class DiscoveryManager:
         #  ramses_tx DEVICE_ID_REGEX.CTL), so a bound_to pointing at a CTL
         #  is treated as unknown and the device is orphaned to
         #  orphans_hvac rather than incorrectly nested under the TCS.
-        _CTL_PREFIXES = ("01:", "23:")
         if likely_type_normalized in ("REM", "CO2"):
-            if bound_to and not bound_to.startswith(_CTL_PREFIXES):
+            if bound_to and not bound_to.startswith(_CTL_ID_PREFIXES):
                 return _merge({bound_to: {SZ_REMOTES: [device_id]}})
             return _merge({SZ_ORPHANS_HVAC: [device_id]})
 

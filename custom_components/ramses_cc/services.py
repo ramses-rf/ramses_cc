@@ -66,6 +66,7 @@ from .const import (
     SZ_TR_OWNER,
     SZ_TR_SKIPPED,
 )
+from .discovery import resolve_bound_ctl
 from .exceptions import RamsesBindingError, RamsesProtocolError
 from .helpers import (
     add_to_include_lists,
@@ -1566,11 +1567,22 @@ class RamsesServiceHandler:
         schema_entry = call.data.get("schema_entry")
         ctl_id = call.data.get("ctl_id")
 
-        # Auto-detect CTL from the existing schema if not provided, so that
-        # OTB/BDR/DHW devices are placed correctly (appliance_control,
-        # hotwater_valve, etc.) instead of in orphans_heat.
+        # Auto-detect CTL if not provided, so that OTB/BDR/DHW devices are
+        # placed correctly (appliance_control, hotwater_valve, etc.) instead
+        # of in orphans_heat.  The scan engine's bound_to — the controller
+        # the device is actually bound to, from observed RF traffic — takes
+        # precedence over main_tcs, which is merely the first-accepted
+        # controller (issue 1480).
+        config_schema = self._coordinator.options.get(CONF_SCHEMA, {})
+        if not ctl_id and isinstance(config_schema, dict):
+            scan_entry = self._coordinator.discovery_manager.get_device(
+                device_id
+            )
+            scan_dev = scan_entry.device if scan_entry else None
+            ctl_id = resolve_bound_ctl(
+                scan_dev.bound_to if scan_dev else None, config_schema
+            )
         if not ctl_id:
-            config_schema = self._coordinator.options.get(CONF_SCHEMA, {})
             if isinstance(config_schema, dict):
                 main_tcs = config_schema.get("main_tcs")
                 if isinstance(main_tcs, str):
