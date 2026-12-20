@@ -474,7 +474,9 @@ async def test_request_parameter_value(
     await number_entity.request_parameter_value()
     assert number_entity.native_value == 0.8
     assert number_entity._is_pending
-    assert cast(MagicMock, number_entity.hass.async_create_task).called
+    assert cast(
+        MagicMock, number_entity.hass.async_create_background_task
+    ).called
 
 
 async def test_request_parameter_value_init_dict(
@@ -1127,3 +1129,58 @@ async def test_setup_entry_mains_device_no_fan(
     )
     # HA reads entity_description.mode when adding the entity (issue 1310)
     assert polling.mode is not None
+
+
+async def test_request_parameter_value_uses_background_tasks(
+    number_entity: RamsesNumberParam,
+) -> None:
+    """Regression test for issue 1460: startup blocked by 2411 discovery.
+
+    The pending timer must be a background task — a tracked task blocks
+    HA's startup wrap-up, and with dozens of parameters per FAN the last
+    30 s timer delays "Home Assistant started" by over half a minute.
+    """
+    cast(Any, number_entity._device).get_fan_param.return_value = None
+
+    await number_entity.request_parameter_value()
+
+    bg = number_entity.hass.async_create_background_task
+    assert bg.called, "pending timer must be a background task"
+    # the tracked variant must not be used for the timer at all
+    tracked = number_entity.hass.async_create_task
+    assert not tracked.called
+
+
+async def test_clear_pending_cancels_timer(
+    number_entity: RamsesNumberParam,
+) -> None:
+    """clear_pending cancels a live pending timer (issue 1460).
+
+    Without cancellation every timer runs the full 30 s even when the
+    device answered within a second.
+    """
+    timer = MagicMock()
+    timer.done.return_value = False
+    number_entity.pending_timer = timer
+
+    number_entity.clear_pending()
+
+    timer.cancel.assert_called_once()
+    assert number_entity.pending_timer is None
+
+
+async def test_clear_pending_skips_cancelling_own_task(
+    number_entity: RamsesNumberParam,
+) -> None:
+    """clear_pending must not cancel the task it is running in.
+
+    _clear_pending_after_timeout calls clear_pending from within the
+    timer task itself; cancelling it would raise CancelledError mid-path.
+    """
+    current = asyncio.current_task()
+    number_entity.pending_timer = current
+
+    number_entity.clear_pending()
+
+    # still referenced (not cancelled, not cleared) and no exception
+    assert number_entity.pending_timer is current

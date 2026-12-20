@@ -279,9 +279,13 @@ async def async_setup_entry(
             # After adding entities, request their current values
             for entity in new_entities:
                 if hasattr(entity, "request_parameter_value"):
-                    # Schedule the async request without awaiting it here
-                    coordinator.hass.async_create_task(
-                        entity.request_parameter_value()
+                    # Schedule the async request without awaiting it here.
+                    # Background task (not async_create_task): with dozens of
+                    # 2411 parameter entities per FAN, tracked tasks block
+                    # HA's startup wrap-up (issue 1460).
+                    coordinator.hass.async_create_background_task(
+                        entity.request_parameter_value(),
+                        "ramses_cc:request_parameter_value",
                     )
 
     # Register the callback with the coordinator
@@ -415,6 +419,14 @@ class RamsesNumberBase(RamsesEntity, NumberEntity):
         """
         self._is_pending = False
         self._pending_value = None
+        timer = self.pending_timer
+        if (
+            timer is not None
+            and not timer.done()
+            and timer is not asyncio.current_task()
+        ):
+            timer.cancel()
+            self.pending_timer = None
         self.async_write_ha_state()
 
     async def _clear_pending_after_timeout(self, timeout: int) -> None:
@@ -917,8 +929,12 @@ class RamsesNumberParam(RamsesNumberBase):
         # Cancel any previous pending timer before starting a new one
         if self.pending_timer is not None and not self.pending_timer.done():
             self.pending_timer.cancel()
-        self.pending_timer = self.hass.async_create_task(
-            self._clear_pending_after_timeout(30)
+        # Background task (not async_create_task): the 30 s timer always
+        # runs to completion when the response arrives first, and dozens of
+        # them would block HA's startup wrap-up (issue 1460).
+        self.pending_timer = self.hass.async_create_background_task(
+            self._clear_pending_after_timeout(30),
+            "ramses_cc:param_pending_timeout",
         )
         # Track for central cleanup on HA shutdown (issue 802)
         self.coordinator.service_handler.register_pending_timer(
