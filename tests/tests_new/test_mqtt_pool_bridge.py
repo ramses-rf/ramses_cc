@@ -620,6 +620,49 @@ async def test_broker_disconnected_marks_all_unavailable(
             assert not child.is_sendable
 
 
+async def test_broker_disconnect_rearms_rx_inference(
+    hass: HomeAssistant,
+    mock_mqtt_pool: dict[str, Any],
+    mock_protocol: MagicMock,
+) -> None:
+    """Broker loss must re-arm the RX-inference fallback (issue 1185).
+
+    No LWT offline can arrive while the broker is down, so without
+    clearing _online_hgis a broker restart would leave the HGI in the
+    set forever and the inference — the only recovery path when the
+    LWT online is not redelivered — would never fire again.
+    """
+    bridge = RamsesMqttPoolBridge(
+        hass,
+        TEST_TOPIC_PREFIX,
+        [TEST_HGI_1],
+        wait_online_timeout=0.01,
+    )
+    await bridge.async_transport_factory(mock_protocol)
+
+    # HGI comes online via LWT.
+    msg = MagicMock()
+    msg.topic = f"RAMSES/GATEWAY/{TEST_HGI_1}"
+    msg.payload = b"online"
+    bridge._handle_status_message(msg)
+    assert TEST_HGI_1 in bridge._online_hgis
+
+    # Broker drops: the online proof is stale.
+    bridge._handle_broker_status(False)
+    assert TEST_HGI_1 not in bridge._online_hgis
+
+    # RF traffic resumes without any LWT online — the inference must
+    # fire and bring the pool child back online.
+    rx = MagicMock()
+    rx.topic = f"{TEST_TOPIC_PREFIX}/{TEST_HGI_1}/rx"
+    rx.payload = json.dumps(
+        {"msg": "000  I --- 01:145038 18:000730 --:------ 30C9 003 000F1B"}
+    ).encode()
+    bridge._handle_rx_message(rx)
+
+    assert TEST_HGI_1 in bridge._online_hgis
+
+
 # -- Outbound publishing --------------------------------------------------
 
 
