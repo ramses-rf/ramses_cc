@@ -178,6 +178,19 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+
+def _device_info_kwargs(info: Any) -> dict[str, Any]:
+    """Return a device info as a plain dict for unpacking.
+
+    HA 2026.12 turned DeviceInfo/ChildDeviceInfo into dataclasses and
+    deprecated unpacking them; use their ``as_dict()`` where available
+    and fall back to a plain dict copy on older versions.
+    """
+    if hasattr(info, "as_dict"):
+        return info.as_dict()
+    return dict(info)
+
+
 # Step 5: this polling loop is now a safety net for the event-driven
 # schema_updated callback (see _on_rf_schema_updated).  It still covers
 # periodic packet-state persistence (a separate concern from topology
@@ -5068,14 +5081,15 @@ class RamsesCoordinator(DataUpdateCoordinator):
                     model or device_name,
                     parent_entry.id,
                 )
+                child_kwargs: dict[str, Any] = {}
+                if suggested_area is not None:
+                    child_kwargs["suggested_area"] = suggested_area
                 child_info = dr.ChildDeviceInfo(
                     identifiers={(DOMAIN, str(device.id))},
                     name=device_name,
                     parent_device_id=parent_entry.id,
+                    **child_kwargs,
                 )
-                if suggested_area is not None:
-                    child_info["suggested_area"] = suggested_area
-                    # adds custom field, becomes data class
 
                 if self.device_info_cache.get(str(device.id)) == child_info:
                     return
@@ -5083,7 +5097,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
                 self.device_info_cache[str(device.id)] = child_info
                 device_registry.async_get_or_create_child(
                     config_entry_id=self.entry.entry_id,
-                    **child_info,
+                    **_device_info_kwargs(child_info),
                 )
                 return
 
@@ -5140,7 +5154,8 @@ class RamsesCoordinator(DataUpdateCoordinator):
         self.device_info_cache[str(device.id)] = device_info
 
         device_registry.async_get_or_create(
-            config_entry_id=self.entry.entry_id, **device_info
+            config_entry_id=self.entry.entry_id,
+            **_device_info_kwargs(device_info),
         )
 
     async def _async_update_data(self) -> None:
