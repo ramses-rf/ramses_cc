@@ -1865,6 +1865,10 @@ def sync_learned_topology(
             #
             # HGI discovery candidates (18: with _class: HGI) are
             # skipped here — see the comment block above.
+            if new_schema[dev_id].get(SZ_TR_SKIPPED):
+                # Explicitly deferred in review — leave ownerless so the
+                # device stays in the review queue (issue 1474).
+                continue
             if (
                 is_hgi_id(dev_id)
                 and isinstance(new_schema[dev_id], dict)
@@ -1905,6 +1909,11 @@ def sync_learned_topology(
             if dev_id in _removed:
                 # Explicitly removed device — leave ownerless so
                 # eligible_devices() keeps gating it out (issue 1257).
+                continue
+            if dev_entry.get(SZ_TR_SKIPPED):
+                # Explicitly deferred in review — same rule as for
+                # removed devices: a deliberate user state must survive
+                # the backfill (issue 1474).
                 continue
             if is_hgi_id(dev_id) and (
                 dev_entry.get("_class", "").upper() == DevType.HGI
