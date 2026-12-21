@@ -154,6 +154,16 @@ class DeviceMetadata:
     # Used to throttle logs to once per hour per device so the HA log
     # is not spammed.  Cleared when quality recovers.
     last_weak_signal_log: str | None = None
+    # Passive-scan evidence of zone membership and parent binding, synced
+    # from the scan engine every save cycle.  Unlike device_comments —
+    # which render the *effective* zone, where schema placement overrides
+    # scan evidence — these are pure RF evidence and are never rewritten
+    # when a device is moved in the schema.  Sticky last-known values:
+    # only overwritten by new non-null evidence, so they survive
+    # scan-engine eviction and restarts.  Consumers (e.g. the ramses_extras
+    # panel) must prefer these over parsing device_comments.  Issue 1496.
+    scan_zone_index: str | None = None
+    scan_bound_to: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to dict for JSON storage."""
@@ -175,6 +185,8 @@ class DeviceMetadata:
             "weak_signal": self.weak_signal,
             "weak_signal_dismissed": self.weak_signal_dismissed,
             "last_weak_signal_log": self.last_weak_signal_log,
+            "scan_zone_index": self.scan_zone_index,
+            "scan_bound_to": self.scan_bound_to,
         }
 
     @classmethod
@@ -204,6 +216,8 @@ class DeviceMetadata:
             weak_signal=data.get("weak_signal"),
             weak_signal_dismissed=data.get("weak_signal_dismissed", False),
             last_weak_signal_log=data.get("last_weak_signal_log"),
+            scan_zone_index=data.get("scan_zone_index"),
+            scan_bound_to=data.get("scan_bound_to"),
         )
 
 
@@ -455,6 +469,17 @@ class DiscoveryManager:
                 DiscoveryStatus.REMOVED,
             ):
                 continue
+            # Sync pure scan evidence into the metadata (issue 1496).
+            # Sticky last-known: null evidence never erases — the scan
+            # engine may simply not have seen a binding frame yet, e.g.
+            # right after a restart.  If meta does not exist yet the
+            # device is brand new; discovery creates it elsewhere and the
+            # next save cycle picks the evidence up.
+            if meta is not None:
+                if dev.zone_index is not None:
+                    meta.scan_zone_index = dev.zone_index
+                if dev.bound_to is not None:
+                    meta.scan_bound_to = dev.bound_to
             schema_role = (
                 "hotwater_valve" if dev_id in hotwater_valves else None
             )
