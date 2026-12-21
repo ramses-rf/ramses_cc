@@ -4026,7 +4026,10 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                         from ramses_rf.helpers import deep_merge
 
                         from .schemas import remove_device_from_schema
-                        from .services import _resolve_single_slot_conflicts
+                        from .services import (
+                            _preserve_existing_main_tcs,
+                            _resolve_single_slot_conflicts,
+                        )
 
                         # Remove from old location, then merge with fragment
                         # as src (precedence) so the new placement wins.
@@ -4043,6 +4046,11 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                         )
                         config_schema = remove_device_from_schema(
                             config_schema, device_id
+                        )
+                        # A second CTL accept must not overwrite an
+                        # existing valid main_tcs (issue 1500)
+                        fragment = _preserve_existing_main_tcs(
+                            fragment, config_schema
                         )
                         config_schema = deep_merge(fragment, config_schema)
                         # Clear _skipped — deep_merge can't remove keys

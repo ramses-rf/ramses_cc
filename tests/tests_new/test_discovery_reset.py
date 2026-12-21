@@ -1051,3 +1051,77 @@ class TestResolveSingleSlotConflicts:
         )
         # Should be unchanged — same device, no conflict
         assert result[CTL_ID][SZ_SYSTEM][SZ_APPLIANCE_CONTROL] == OTB_ID
+
+
+# ---------------------------------------------------------------------------
+# Part 6: main_tcs preservation on second controller accept (issue 1500)
+# ---------------------------------------------------------------------------
+
+CTL2_ID = "01:222222"
+
+
+class TestPreserveExistingMainTcs:
+    """Tests that accepting a second controller does not overwrite an
+    existing valid ``main_tcs`` in the schema (issue 1500).
+
+    The CTL branch of ``generate_schema_entry`` always emits
+    ``main_tcs: <device_id>``, and the accept paths merge the fragment
+    with precedence — without the guard, a second accept silently
+    redirects every controller-less accept to the wrong system.
+    """
+
+    def test_existing_valid_main_tcs_is_kept(self) -> None:
+        """A second CTL fragment loses its main_tcs when the schema
+        already has one pointing at a configured controller."""
+        from custom_components.ramses_cc.services import (
+            _preserve_existing_main_tcs,
+        )
+        from ramses_rf.schemas import SZ_MAIN_TCS
+
+        fragment = {SZ_MAIN_TCS: CTL2_ID, CTL2_ID: {"_class": "CTL"}}
+        current_schema = {
+            SZ_MAIN_TCS: CTL_ID,
+            CTL_ID: {"_class": "CTL", "zones": {}},
+        }
+        result = _preserve_existing_main_tcs(fragment, current_schema)
+        assert SZ_MAIN_TCS not in result
+        # the rest of the fragment survives
+        assert result[CTL2_ID] == {"_class": "CTL"}
+        # the input fragment is not mutated
+        assert fragment[SZ_MAIN_TCS] == CTL2_ID
+
+    def test_first_controller_sets_main_tcs(self) -> None:
+        """With no main_tcs in the schema, the fragment's value stands."""
+        from custom_components.ramses_cc.services import (
+            _preserve_existing_main_tcs,
+        )
+        from ramses_rf.schemas import SZ_MAIN_TCS
+
+        fragment = {SZ_MAIN_TCS: CTL_ID, CTL_ID: {"_class": "CTL"}}
+        result = _preserve_existing_main_tcs(fragment, {})
+        assert result[SZ_MAIN_TCS] == CTL_ID
+
+    def test_stale_main_tcs_is_replaced(self) -> None:
+        """A main_tcs pointing at a controller no longer in the schema
+        is stale — the fragment's value replaces it (self-healing)."""
+        from custom_components.ramses_cc.services import (
+            _preserve_existing_main_tcs,
+        )
+        from ramses_rf.schemas import SZ_MAIN_TCS
+
+        fragment = {SZ_MAIN_TCS: CTL2_ID, CTL2_ID: {"_class": "CTL"}}
+        current_schema = {SZ_MAIN_TCS: "01:999999"}  # not in schema
+        result = _preserve_existing_main_tcs(fragment, current_schema)
+        assert result[SZ_MAIN_TCS] == CTL2_ID
+
+    def test_non_ctl_fragment_is_untouched(self) -> None:
+        """Fragments without main_tcs pass through unchanged."""
+        from custom_components.ramses_cc.services import (
+            _preserve_existing_main_tcs,
+        )
+        from ramses_rf.schemas import SZ_MAIN_TCS, SZ_ORPHANS_HEAT
+
+        fragment = {SZ_ORPHANS_HEAT: ["13:111111"]}
+        current_schema = {SZ_MAIN_TCS: CTL_ID, CTL_ID: {"_class": "CTL"}}
+        result = _preserve_existing_main_tcs(fragment, current_schema)
+        assert result == fragment
