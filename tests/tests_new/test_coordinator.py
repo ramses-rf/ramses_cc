@@ -11822,6 +11822,43 @@ async def test_report_schema_orphans(
         )
 
 
+async def test_report_schema_orphans_includes_child_devices(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """Zone children in HA's child-device store are flagged as orphans.
+
+    Since HA 2026.9 child devices live in a separate store that
+    ``dr.async_entries_for_config_entry`` does not scan — the orphan
+    report must enumerate both stores (HA 2026.12 regression).
+    """
+    schema = {SZ_OWNER: "me", "01:123456": {SZ_TR_OWNER: "me"}}
+
+    child_orphan = MagicMock()
+    child_orphan.identifiers = {(DOMAIN, "01:123456_03")}
+
+    with (
+        patch(
+            "homeassistant.helpers.device_registry"
+            ".async_entries_for_config_entry",
+            return_value=[],
+        ),
+        patch(
+            "homeassistant.helpers.device_registry"
+            ".async_child_entries_for_config_entry",
+            return_value=[child_orphan],
+            create=True,
+        ),
+        patch(
+            "custom_components.ramses_cc.coordinator.async_create_notification"
+        ) as mock_notify,
+    ):
+        mock_coordinator._report_schema_orphans(schema)
+
+        mock_notify.assert_called_once()
+        call_args = cast(Any, mock_notify).call_args
+        assert "01:123456_03" in call_args.kwargs["message"]
+
+
 # -- Live pool reconcile (issue 1261) -------------------------------------
 
 

@@ -122,6 +122,31 @@ def ramses_device_id_to_ha_device_id(
     return device_entry.id
 
 
+def device_entries_for_config_entry(
+    dev_reg: dr.DeviceRegistry, entry_id: str
+) -> list[dr.DeviceEntry | dr.ChildDeviceEntry]:
+    """Return main and child device entries for a config entry.
+
+    Since HA 2026.9 child devices (zone children, UFH circuits) live in a
+    separate child-device store that ``dr.async_entries_for_config_entry``
+    does not scan, so both stores must be enumerated to see every device
+    owned by the config entry.  On older HA versions there is no child
+    store and only the main entries are returned.
+
+    :param dev_reg: The Home Assistant device registry.
+    :param entry_id: The config entry id whose devices to enumerate.
+    :return: The main device entries plus any child device entries.
+    """
+    entries: list[dr.DeviceEntry | dr.ChildDeviceEntry] = list(
+        dr.async_entries_for_config_entry(dev_reg, entry_id)
+    )
+    if child_entries_fn := getattr(
+        dr, "async_child_entries_for_config_entry", None
+    ):
+        entries.extend(child_entries_fn(dev_reg, entry_id))
+    return entries
+
+
 def fields_to_aware(dt_or_none: dt | str | None) -> dt | None:
     """Convert a potentially naive datetime or string to an aware datetime.
 

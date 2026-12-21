@@ -5038,6 +5038,105 @@ async def test_remove_device_child_keeps_parent_registry_entry(
     assert remaining_ids == {"01:216136"}
 
 
+async def test_remove_device_child_in_child_device_store(
+    mock_coordinator: RamsesCoordinator,
+    hass: HomeAssistant,
+) -> None:
+    """Remove a zone child registered in HA's child-device store.
+
+    Since HA 2026.9 zone children live in a separate child-device store
+    that ``dr.async_entries_for_config_entry`` does not scan — removal
+    must find and delete the child entry there (HA 2026.12 regression).
+    """
+    dev_reg = dr.async_get(hass)
+    entry_id = mock_coordinator.entry.entry_id
+    parent_entry = dev_reg.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, "01:216136")},
+    )
+    if not hasattr(dev_reg, "async_get_or_create_child"):
+        pytest.skip("HA without the child-device store")
+    child_entry = dev_reg.async_get_or_create_child(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, "01:216136_03")},
+        parent_device_id=parent_entry.id,
+    )
+
+    handler = RamsesServiceHandler(mock_coordinator)
+    mock_coordinator.options[CONF_SCHEMA] = {
+        SZ_MAIN_TCS: "01:216136",
+        "01:216136": {SZ_ZONES: {"03": {}, "04": {}}},
+    }
+
+    call = MagicMock()
+    call.data = {"device_id": "01:216136_03"}
+
+    with patch.object(
+        mock_coordinator.hass.config_entries, "async_update_entry"
+    ):
+        await handler.async_remove_device(call)
+
+    # Zone 03 gone from schema, zone 04 and the parent kept
+    schema = mock_coordinator.options[CONF_SCHEMA]
+    assert "03" not in schema["01:216136"].get(SZ_ZONES, {})
+    assert "04" in schema["01:216136"][SZ_ZONES]
+    assert (
+        dev_reg.async_get_child_device_by_identifier(
+            (DOMAIN, "01:216136_03"), entry_id
+        )
+        is None
+    )
+    assert dev_reg.async_get(parent_entry.id) is not None
+    assert child_entry.id != parent_entry.id
+
+
+async def test_remove_device_orphan_child_in_child_device_store(
+    mock_coordinator: RamsesCoordinator,
+    hass: HomeAssistant,
+) -> None:
+    """Registry-only orphan children are removable via the child store.
+
+    A zone child dropped from the schema without ``remove_device`` keeps
+    its child-device entry — issue 1246 removal must not raise
+    "not found in schema" for it (HA 2026.12 regression).
+    """
+    dev_reg = dr.async_get(hass)
+    entry_id = mock_coordinator.entry.entry_id
+    parent_entry = dev_reg.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, "01:216136")},
+    )
+    if not hasattr(dev_reg, "async_get_or_create_child"):
+        pytest.skip("HA without the child-device store")
+    dev_reg.async_get_or_create_child(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, "01:216136_03")},
+        parent_device_id=parent_entry.id,
+    )
+
+    handler = RamsesServiceHandler(mock_coordinator)
+    # Schema has the CTL but no zones — the child is a registry-only orphan
+    mock_coordinator.options[CONF_SCHEMA] = {
+        SZ_MAIN_TCS: "01:216136",
+        "01:216136": {},
+    }
+
+    call = MagicMock()
+    call.data = {"device_id": "01:216136_03"}
+
+    with patch.object(
+        mock_coordinator.hass.config_entries, "async_update_entry"
+    ):
+        await handler.async_remove_device(call)
+
+    assert (
+        dev_reg.async_get_child_device_by_identifier(
+            (DOMAIN, "01:216136_03"), entry_id
+        )
+        is None
+    )
+
+
 async def test_remove_device_from_schema(
     mock_coordinator: RamsesCoordinator,
 ) -> None:

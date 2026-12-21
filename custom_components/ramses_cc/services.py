@@ -70,6 +70,7 @@ from .exceptions import RamsesBindingError, RamsesProtocolError
 from .helpers import (
     add_to_include_lists,
     configured_hvac_strategy,
+    device_entries_for_config_entry,
     device_parent_fan,
     device_slug,
     parse_packet_string,
@@ -2104,8 +2105,13 @@ class RamsesServiceHandler:
 
         _LOGGER.info("Removed device %s from schema and registries", device_id)
 
-    def _device_registry_entry(self, device_id: str) -> dr.DeviceEntry | None:
+    def _device_registry_entry(
+        self, device_id: str
+    ) -> dr.DeviceEntry | dr.ChildDeviceEntry | None:
         """Return the HA device-registry entry for a ramses id.
+
+        Since HA 2026.9 child ids (zones, UFH circuits) live in the
+        child-device store, so both stores are scanned.
 
         :param device_id: The device or child id to look up — registry
             identifiers are stored as ``(DOMAIN, device_id)``.
@@ -2116,7 +2122,7 @@ class RamsesServiceHandler:
         if config_entry is None or config_entry.entry_id is None:
             return None
         dev_reg = dr.async_get(self.hass)
-        for dev_entry in dr.async_entries_for_config_entry(
+        for dev_entry in device_entries_for_config_entry(
             dev_reg, config_entry.entry_id
         ):
             if (DOMAIN, device_id) in dev_entry.identifiers:
@@ -2144,7 +2150,7 @@ class RamsesServiceHandler:
         dev_reg = dr.async_get(self.hass)
         child_prefix = f"{device_id}_"
         removed: list[str] = []
-        for dev_entry in dr.async_entries_for_config_entry(
+        for dev_entry in device_entries_for_config_entry(
             dev_reg, config_entry.entry_id
         ):
             if any(
