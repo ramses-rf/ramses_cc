@@ -1660,7 +1660,7 @@ class RamsesServiceHandler:
 
         :param fragment: Schema dict (e.g. from generate_schema_entry).
         :param device_id: The device ID being accepted.
-        :param owner: Optional owner label (stored as _alias in schema).
+        :param owner: Optional owner label (stored as _owner in schema).
         """
         from ramses_rf.helpers import deep_merge
 
@@ -1756,12 +1756,16 @@ class RamsesServiceHandler:
         current_options[CONF_SCHEMA] = merged
 
         # known_list is no longer stored in config entry options.
-        # Trait overrides (alias, class, etc.) live in the schema as _ traits.
-        # If an owner/alias was provided, store it as _alias in the schema.
+        # Trait overrides (owner, class, etc.) live in the schema as _ traits.
+        # The owner is stored as _owner — everything that reasons about
+        # acceptance keys off it: the review logic treats ownerless entries
+        # as not-yours, the accept gate requires a truthy _owner, and the
+        # clear-cache flow preserves foreign-owned entries keyed by _owner
+        # (issue 1485).  An existing _owner is never overwritten.
         if owner:
             dev_entry = merged.get(device_id)
             if isinstance(dev_entry, dict):
-                dev_entry.setdefault("_alias", owner)
+                dev_entry.setdefault(SZ_TR_OWNER, owner)
 
         # Update the coordinator's local copy so discover_known_devices sees it
         self._coordinator.options = current_options
