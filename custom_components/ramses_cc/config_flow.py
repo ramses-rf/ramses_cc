@@ -164,6 +164,67 @@ def device_owner_choices(schema: dict[str, Any], device_id: str) -> list[str]:
     return choices
 
 
+# Heat device types that belong under a controller: zone devices, the
+# boiler relay, appliance/heating valve relays, DHW and UFH.  HVAC types
+# (FAN/REM/CO2/DIS/THM-ish climate) do not need a heat controller.
+_HEAT_DEVICE_TYPES: frozenset[str] = frozenset(
+    {"TRV", "THM", "RND", "OTB", "BDR", "DHW", "UFC"}
+)
+
+
+def _accepted_in_schema(schema: dict[str, Any], prefix: str) -> bool:
+    """Return whether a non-skipped device with the prefix is in the schema."""
+    return any(
+        isinstance(dev_id, str)
+        and dev_id.startswith(prefix)
+        and isinstance(entry, dict)
+        and entry.get(SZ_TR_SKIPPED) is not True
+        for dev_id, entry in schema.items()
+    )
+
+
+def accept_order_warnings(
+    schema: dict[str, Any], devices: list[Any]
+) -> list[str]:
+    """Return accept-order warnings for the pending review devices.
+
+    The review step does not enforce the accept order — accepting into
+    ``orphans_heat`` without any controller is a legitimate workflow —
+    but an out-of-order accept is usually a mistake, so the form warns
+    (issue 1480, part 2):
+
+    * a controller pending while no HGI is accepted yet;
+    * a heat device pending while no controller is accepted yet (nor
+      pending in the same review, which the user can accept first).
+
+    :param schema: The config entry schema dict.
+    :param devices: The pending scan entries under review.
+    :return: Warning sentences, empty when the order looks fine.
+    """
+    types = {
+        str(getattr(entry.device, "likely_type", "") or "").upper()
+        for entry in devices
+    }
+    warnings: list[str] = []
+    if "CTL" in types and not _accepted_in_schema(schema, "18:"):
+        warnings.append(
+            "⚠️ A controller is best accepted **after** its gateway (HGI, "
+            "a `18:` device) — no accepted gateway found in the schema."
+        )
+    heat_pending = bool(types & _HEAT_DEVICE_TYPES)
+    if (
+        heat_pending
+        and not _accepted_in_schema(schema, "01:")
+        and "CTL" not in types
+    ):
+        warnings.append(
+            "⚠️ Heat devices are best accepted **after** their controller "
+            "(a `01:` device) — accepting them now places them in "
+            "`orphans_heat`, outside any zone."
+        )
+    return warnings
+
+
 def effective_device_owner(
     device_id: str,
     requested: str | None,
@@ -4392,6 +4453,17 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
 
         # Build a summary table for the description
         lines: list[str] = []
+        # Accept-order guidance (issue 1480, part 2) — non-blocking, so
+        # legitimate out-of-order workflows (orphans_heat) stay possible.
+        order_warnings = accept_order_warnings(
+            config_schema_for_sync
+            if isinstance(config_schema_for_sync, dict)
+            else {},
+            list(devices),
+        )
+        if order_warnings:
+            lines.extend(order_warnings)
+            lines.append("")
         if devices:
             lines.append(f"**{len(devices)} new device(s) to review:**\n")
             lines.append(

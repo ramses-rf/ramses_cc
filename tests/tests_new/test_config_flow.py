@@ -10045,3 +10045,128 @@ def test_effective_device_owner_valid_gateway_owner_kept() -> None:
         )
         == "neighbour"
     )
+
+
+# ---------------------------------------------------------------------------
+# Accept-order warnings in review_discovered (issue 1480, part 2)
+# ---------------------------------------------------------------------------
+
+
+def _scan_entry_mock(device_id: str, likely_type: str) -> MagicMock:
+    """Return a mock scan entry with the given likely_type."""
+    entry = MagicMock()
+    entry.device.device_id = device_id
+    entry.device.likely_type = likely_type
+    return entry
+
+
+def test_accept_order_warning_ctl_without_hgi() -> None:
+    """A pending controller with no accepted HGI warns."""
+    from custom_components.ramses_cc.config_flow import accept_order_warnings
+
+    warnings = accept_order_warnings(
+        {}, [_scan_entry_mock("01:123456", "CTL")]
+    )
+    assert len(warnings) == 1
+    assert "gateway" in warnings[0]
+
+
+def test_accept_order_no_warning_ctl_with_hgi() -> None:
+    """A pending controller with an accepted HGI is fine."""
+    from custom_components.ramses_cc.config_flow import accept_order_warnings
+
+    schema = {"18:001234": {"_class": "HGI"}}
+    warnings = accept_order_warnings(
+        schema, [_scan_entry_mock("01:123456", "CTL")]
+    )
+    assert warnings == []
+
+
+def test_accept_order_skipped_hgi_does_not_count() -> None:
+    """A skipped HGI is not an accepted one — the warning fires."""
+    from custom_components.ramses_cc.config_flow import accept_order_warnings
+
+    schema = {"18:001234": {"_class": "HGI", "_skipped": True}}
+    warnings = accept_order_warnings(
+        schema, [_scan_entry_mock("01:123456", "CTL")]
+    )
+    assert len(warnings) == 1
+
+
+def test_accept_order_warning_heat_without_controller() -> None:
+    """Pending heat devices with no controller anywhere warn."""
+    from custom_components.ramses_cc.config_flow import accept_order_warnings
+
+    warnings = accept_order_warnings(
+        {}, [_scan_entry_mock("04:123456", "TRV")]
+    )
+    assert len(warnings) == 1
+    assert "orphans_heat" in warnings[0]
+
+
+def test_accept_order_no_warning_heat_with_controller_accepted() -> None:
+    """A controller in the schema satisfies the order."""
+    from custom_components.ramses_cc.config_flow import accept_order_warnings
+
+    schema = {"01:111111": {"_class": "CTL", "zones": {}}}
+    warnings = accept_order_warnings(
+        schema, [_scan_entry_mock("04:123456", "TRV")]
+    )
+    assert warnings == []
+
+
+def test_accept_order_no_warning_heat_with_controller_in_batch() -> None:
+    """A controller pending in the same review can be accepted first."""
+    from custom_components.ramses_cc.config_flow import accept_order_warnings
+
+    warnings = accept_order_warnings(
+        {},
+        [
+            _scan_entry_mock("04:123456", "TRV"),
+            _scan_entry_mock("01:123456", "CTL"),
+        ],
+    )
+    # no orphans warning — but the CTL/HGI warning fires (no HGI either)
+    assert not any("orphans_heat" in w for w in warnings)
+
+
+def test_accept_order_hvac_devices_do_not_warn() -> None:
+    """FAN/REM and friends need no heat controller."""
+    from custom_components.ramses_cc.config_flow import accept_order_warnings
+
+    schema = {"18:001234": {"_class": "HGI"}}
+    warnings = accept_order_warnings(
+        schema,
+        [
+            _scan_entry_mock("32:123456", "FAN"),
+            _scan_entry_mock("37:123456", "REM"),
+        ],
+    )
+    assert warnings == []
+
+
+async def test_review_discovered_shows_accept_order_warning(
+    hass: HomeAssistant,
+) -> None:
+    """The review form description carries the accept-order warning."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        options=_review_discovered_options(schema={SZ_OWNER: "me"}),
+    )
+    config_entry.add_to_hass(hass)
+    ctl_mock = _hgi_device_mock("01:123456")
+    ctl_mock.device.likely_type = "CTL"
+    config_entry.runtime_data = _mock_coord_for_review(ctl_mock, {})
+
+    result = await hass.config_entries.options.async_init(
+        config_entry.entry_id
+    )
+    flow_handler = hass.config_entries.options._progress[result["flow_id"]]
+    cast(Any, flow_handler).config_entry = config_entry
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"next_step_id": "review_discovered"}
+    )
+
+    assert result.get("type") == FlowResultType.FORM
+    message = result.get("description_placeholders", {}).get("message", "")
+    assert "gateway" in message
