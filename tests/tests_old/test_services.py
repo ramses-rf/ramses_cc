@@ -38,6 +38,8 @@ from custom_components.ramses_cc.const import (
 from custom_components.ramses_cc.coordinator import RamsesCoordinator
 from custom_components.ramses_cc.schemas import (
     SCH_DELETE_COMMAND,
+    SCH_GET_DHW_SCHEDULE,
+    SCH_GET_ZONE_SCHEDULE,
     SCH_LEARN_COMMAND,
     SCH_NO_ENTITY_SVC_PARAMS,
     SCH_PUT_CO2_LEVEL,
@@ -175,11 +177,11 @@ SERVICES = {
     ),
     SVC_GET_DHW_SCHEDULE: (
         "custom_components.ramses_cc.water_heater.RamsesWaterHeater.async_get_dhw_schedule",
-        SCH_NO_ENTITY_SVC_PARAMS,
+        SCH_GET_DHW_SCHEDULE,
     ),
     SVC_GET_ZONE_SCHEDULE: (
         "custom_components.ramses_cc.climate.RamsesZone.async_get_zone_schedule",
-        SCH_NO_ENTITY_SVC_PARAMS,
+        SCH_GET_ZONE_SCHEDULE,
     ),
     SVC_LEARN_COMMAND: (
         "custom_components.ramses_cc.remote.RamsesRemote.async_learn_command",
@@ -625,7 +627,10 @@ async def test_fake_zone_temp(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def test_get_dhw_schedule(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> None:
-    data = {"entity_id": _get_entity_id(hass, "01:145038_HW")}
+    data = {
+        "entity_id": _get_entity_id(hass, "01:145038_HW"),
+        "force_io": True,
+    }
 
     await _test_entity_service_call(
         hass, SVC_GET_DHW_SCHEDULE, data, schemas=SVCS_RAMSES_WATER_HEATER
@@ -635,7 +640,10 @@ async def test_get_dhw_schedule(
 async def test_get_zone_schedule(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> None:
-    data = {"entity_id": _get_entity_id(hass, "01:145038_02")}
+    data = {
+        "entity_id": _get_entity_id(hass, "01:145038_02"),
+        "force_io": True,
+    }
 
     await _test_entity_service_call(
         hass, SVC_GET_ZONE_SCHEDULE, data, schemas=SVCS_RAMSES_CLIMATE

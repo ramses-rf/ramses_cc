@@ -1258,9 +1258,13 @@ class RamsesZone(RamsesEntity, ClimateEntity):
                 f"Failed to set zone mode: {err}"
             ) from err
 
-    async def async_get_zone_schedule(self) -> dict[str, Any]:
+    async def async_get_zone_schedule(
+        self, force_io: bool = False
+    ) -> dict[str, Any]:
         """Get the latest weekly schedule of the Zone.
 
+        :param force_io: Read all fragments from the controller.
+        :type force_io: bool
         :returns: Dictionary containing the schedule.
         :rtype: dict[str, Any]
         :raises ServiceValidationError: If backend call fails or times out.
@@ -1268,7 +1272,7 @@ class RamsesZone(RamsesEntity, ClimateEntity):
         """
         # {{ state_attr('climate.ramses_cc_01_145038_04', 'schedule') }}
         try:
-            res = await self._device.get_schedule()
+            res = await self._device.get_schedule(force_io=force_io)
         except (TypeError, ValueError) as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,

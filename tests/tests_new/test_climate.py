@@ -833,7 +833,13 @@ async def test_zone_methods_and_services(
     mock_device.set_config.assert_awaited_with(min_temp=10)
 
     res = await zone.async_get_zone_schedule()
-    mock_device.get_schedule.assert_awaited_once()
+    mock_device.get_schedule.assert_awaited_once_with(force_io=False)
+    assert isinstance(res, dict)
+    assert "schedule" in res
+
+    mock_device.get_schedule.reset_mock()
+    res = await zone.async_get_zone_schedule(force_io=True)
+    mock_device.get_schedule.assert_awaited_once_with(force_io=True)
     assert isinstance(res, dict)
     assert "schedule" in res
 
