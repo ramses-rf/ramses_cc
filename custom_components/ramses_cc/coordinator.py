@@ -7,6 +7,7 @@ import dataclasses
 import inspect
 import logging
 import re
+from collections import deque
 from collections.abc import (
     Awaitable,
     Callable,
@@ -230,6 +231,19 @@ _EXTRACT_DEVICE_ID_RE: Final[re.Pattern[str]] = re.compile(
 _ZIGBEE_REJOIN_POLL: Final[float] = 15.0
 _ZIGBEE_REJOIN_MAX_ATTEMPTS: Final[int] = 3
 _zigbee_rejoin_attempts: dict[str, int] = {}
+
+# Connection watchdog (issue ramses-rf/ramses_cc#1433): the protocol
+# connection state is polled so that unexpected transport loss is
+# reported truthfully — an intentional shutdown/reload must never log
+# "Connection lost".  A loss that recovers within the grace period is a
+# "hiccup": silent at drop time, logged (and counted) on recovery.  A
+# repeating hiccup pattern usually indicates flaky hardware (USB cable,
+# power, broker), so a persistent notification is created once the
+# rolling 24 h count reaches the threshold.
+_CONN_WATCH_INTERVAL: Final[float] = 5.0
+_CONN_LOSS_GRACE: Final[float] = 120.0
+_CONN_HICCUP_WINDOW: Final[float] = 86400.0
+_CONN_HICCUP_THRESHOLD: Final[int] = 5
 
 
 @lru_cache(maxsize=128)
@@ -553,6 +567,18 @@ class RamsesCoordinator(DataUpdateCoordinator):
         self.client: Gateway | None = None
         self._port_name: str | None = None
         self._is_connected: bool | None = None
+        # Connection watchdog (issue ramses-rf/ramses_cc#1433):
+        # _shutdown_intentional suppresses the false "Connection lost"
+        # warning during unload/reload; _conn_loss_since/_conn_loss_warned
+        # track an ongoing unexpected interruption; _conn_hiccups holds
+        # the monotonic timestamps of brief interruptions (recovered
+        # within the grace period) for the rolling 24 h count.
+        self._conn_watch_task: asyncio.Task[None] | None = None
+        self._shutdown_intentional: bool = False
+        self._conn_loss_since: float | None = None
+        self._conn_loss_warned: bool = False
+        self._conn_hiccups: deque[float] = deque()
+        self._conn_hiccup_notified: bool = False
         self.remotes: dict[str, dict[str, Any]] = {}
         # Track device IDs that have _commands in the schema at load time.
         # Used by _sync_remotes_to_schema to prevent resurrecting
@@ -1292,6 +1318,15 @@ class RamsesCoordinator(DataUpdateCoordinator):
         await self.client.start(**start_kwargs)
         self._async_set_connection_state(True)
         self.entry.async_on_unload(self._async_stop_client)
+
+        # Watch the protocol connection state so that unexpected
+        # transport loss is reported truthfully (issue
+        # ramses-rf/ramses_cc#1433).  Use async_create_background_task:
+        # the loop runs until unload, which is typically never — a
+        # tracked task would block HA's startup wrap-up phase.
+        self._conn_watch_task = self.hass.async_create_background_task(
+            self._async_connection_watchdog(), "ramses_cc:connection_watchdog"
+        )
 
         # Cancel non-critical tasks (pending timers) on HA stop to avoid
         # "still running after final writes stage" warnings (issue 802)
@@ -3876,10 +3911,8 @@ class RamsesCoordinator(DataUpdateCoordinator):
         if self._is_connected == connected:
             return
 
-        port_name = self._port_name or "gateway"
         # Redact credentials from mqtt:// URLs before logging (security).
-        if isinstance(port_name, str):
-            port_name = redact_url(port_name)
+        port_name = self._redacted_port_name()
         if connected:
             _LOGGER.info(
                 "Connection to RAMSES RF gateway established on %s", port_name
@@ -3899,6 +3932,148 @@ class RamsesCoordinator(DataUpdateCoordinator):
         :rtype: bool
         """
         return self._is_connected is True
+
+    async def _async_connection_watchdog(self) -> None:
+        """Poll the protocol connection state until unload.
+
+        The ramses_tx transports signal loss/recovery through the
+        protocol's connection futures (reconnection re-invokes
+        connection_made, which creates a fresh loss future).  Polling
+        the future state avoids any plumbing into the library and
+        tolerates transient MQTT/serial reconnects via the grace logic
+        in _process_connection_state.
+        """
+        while True:
+            await asyncio.sleep(_CONN_WATCH_INTERVAL)
+            try:
+                self._process_connection_state(self.hass.loop.time())
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Connection watchdog tick failed: %s", err)
+
+    def _redacted_port_name(self) -> str:
+        """Return the configured port name, redacted for logging."""
+        port_name: str = self._port_name or "gateway"
+        if isinstance(port_name, str):
+            port_name = redact_url(port_name)
+        return port_name
+
+    def _process_connection_state(self, now: float) -> None:
+        """Reconcile protocol connection state (watchdog tick).
+
+        :param now: Monotonic timestamp of this tick (loop.time()).
+
+        An unexpected drop is silent while recovery is still plausible;
+        only a loss persisting past the grace period escalates to the
+        "Connection lost" warning.  A drop that recovers within the
+        grace period is a hiccup: counted, and logged on recovery with
+        the rolling 24 h count.
+        """
+        if self._shutdown_intentional or self.client is None:
+            return
+        engine = gateway_engine(self.client)
+        proto = getattr(engine, "_protocol", None)
+        wait_lost = getattr(proto, "_wait_connection_lost", None)
+        if wait_lost is None:
+            return
+
+        if wait_lost.done():
+            if self._conn_loss_since is None:
+                self._conn_loss_since = now
+                _LOGGER.debug(
+                    "Connection to RAMSES RF gateway interrupted on %s",
+                    self._redacted_port_name(),
+                )
+            elif (
+                not self._conn_loss_warned
+                and now - self._conn_loss_since >= _CONN_LOSS_GRACE
+            ):
+                self._conn_loss_warned = True
+                # The warning is truthful here: the transport has been
+                # down beyond the grace period despite the library's
+                # internal reconnect attempts.
+                self._async_set_connection_state(False)
+        elif self._conn_loss_since is not None:
+            duration = now - self._conn_loss_since
+            warned = self._conn_loss_warned
+            self._conn_loss_since = None
+            self._conn_loss_warned = False
+            if warned:
+                _LOGGER.info(
+                    "Connection to RAMSES RF gateway restored on %s "
+                    "after %.0f s",
+                    self._redacted_port_name(),
+                    duration,
+                )
+                self._async_set_connection_state(True)
+            else:
+                self._conn_hiccups.append(now)
+                _LOGGER.info(
+                    "Connection to RAMSES RF gateway recovered on %s "
+                    "after %.0f s (brief interruption, %d in last 24 h)",
+                    self._redacted_port_name(),
+                    duration,
+                    self._prune_conn_hiccups(now),
+                )
+
+        self._update_hiccup_notification(now)
+
+    def _prune_conn_hiccups(self, now: float) -> int:
+        """Drop hiccup timestamps outside the rolling window.
+
+        :param now: Monotonic timestamp of this tick (loop.time()).
+        :return: The number of hiccups inside the window.
+        :rtype: int
+        """
+        while self._conn_hiccups and (
+            now - self._conn_hiccups[0] > _CONN_HICCUP_WINDOW
+        ):
+            self._conn_hiccups.popleft()
+        return len(self._conn_hiccups)
+
+    def _update_hiccup_notification(self, now: float) -> None:
+        """Notify when brief interruptions repeat suspiciously often.
+
+        A repeating hiccup pattern almost always points at the user's
+        own hardware or infrastructure, so the notification lists the
+        likely causes.  It is dismissed automatically once the rolling
+        24 h count decays below the threshold.
+
+        :param now: Monotonic timestamp of this tick (loop.time()).
+        """
+        count = self._prune_conn_hiccups(now)
+        if count >= _CONN_HICCUP_THRESHOLD and not self._conn_hiccup_notified:
+            self._conn_hiccup_notified = True
+            _LOGGER.warning(
+                "Frequent RAMSES RF gateway connection interruptions "
+                "(%d in last 24 h) on %s",
+                count,
+                self._redacted_port_name(),
+            )
+            async_create_notification(
+                self.hass,
+                "connection_unstable",
+                title="RAMSES RF connection unstable",
+                message=(
+                    f"The connection to the RAMSES RF gateway on "
+                    f"{self._redacted_port_name()} has dropped and "
+                    f"recovered {count} times in the last 24 hours.\n\n"
+                    "Brief interruptions recover automatically, but a "
+                    "repeating pattern usually indicates a hardware or "
+                    "infrastructure issue. Check:\n"
+                    "- The USB cable, port and power supply of the "
+                    "gateway device (try a different port or a powered "
+                    "hub)\n"
+                    "- USB power-management/autosuspend settings on "
+                    "the host\n"
+                    "- MQTT broker stability and network reachability "
+                    "(when using mqtt://)\n\n"
+                    "The notification clears automatically when the "
+                    "interruptions stop."
+                ),
+            )
+        elif count < _CONN_HICCUP_THRESHOLD and self._conn_hiccup_notified:
+            self._conn_hiccup_notified = False
+            async_dismiss_notification(self.hass, "connection_unstable")
 
     @property
     def learn_lock(self) -> asyncio.Lock:
@@ -4320,7 +4495,23 @@ class RamsesCoordinator(DataUpdateCoordinator):
 
     async def _async_stop_client(self) -> None:
         """Safely stop RAMSES client, catching transport exceptions."""
-        self._async_set_connection_state(False)
+        # Intentional shutdown/reload is not a connection loss (issue
+        # ramses-rf/ramses_cc#1433): flag it before teardown so the
+        # watchdog stays quiet, and close out the state at info level
+        # rather than through the "Connection lost" warning path.
+        self._shutdown_intentional = True
+        if self._conn_watch_task is not None:
+            self._conn_watch_task.cancel()
+            self._conn_watch_task = None
+        if self._is_connected:
+            _LOGGER.info(
+                "Connection to RAMSES RF gateway closed on %s "
+                "(intentional shutdown or reload)",
+                self._redacted_port_name(),
+            )
+        self._is_connected = False
+        self._conn_loss_since = None
+        self._conn_loss_warned = False
         if not self.client:
             return
 

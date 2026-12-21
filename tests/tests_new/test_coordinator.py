@@ -7189,6 +7189,193 @@ async def test_coordinator_connection_state_logging(
     assert "Connection to RAMSES RF gateway lost" not in caplog.text
 
 
+def _wire_conn_proto(
+    coordinator: RamsesCoordinator,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    connected: bool,
+) -> None:
+    """Wire a fake protocol whose connection-lost future reflects state.
+
+    A done loss-future means the transport is down; a pending one means
+    it is up (mirrors the ramses_tx protocol lifecycle).
+    """
+    wait_lost = MagicMock()
+    wait_lost.done = MagicMock(return_value=not connected)
+    proto = MagicMock()
+    proto._wait_connection_lost = wait_lost
+    engine = MagicMock()
+    engine._protocol = proto
+    monkeypatch.setattr(
+        "custom_components.ramses_cc.coordinator.gateway_engine",
+        lambda _gwy: engine,
+    )
+
+
+class _ConnStateWirer:
+    """Helper to flip the fake protocol connection state between ticks."""
+
+    def __init__(
+        self, coordinator: RamsesCoordinator, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._coordinator = coordinator
+        self._monkeypatch = monkeypatch
+        self.set(connected=True)
+
+    def set(self, *, connected: bool) -> None:
+        _wire_conn_proto(
+            self._coordinator, self._monkeypatch, connected=connected
+        )
+
+
+async def test_connection_hiccup_logged_on_recovery_not_at_drop(
+    mock_coordinator: RamsesCoordinator,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A brief interruption is silent at drop time and logged on recovery."""
+    mock_coordinator._port_name = "/dev/ttyUSB0"
+    mock_coordinator._is_connected = True
+    wirer = _ConnStateWirer(mock_coordinator, monkeypatch)
+
+    # Transport drops — only a debug line, no warning
+    wirer.set(connected=False)
+    with caplog.at_level(logging.INFO):
+        mock_coordinator._process_connection_state(1000.0)
+    assert "Connection to RAMSES RF gateway lost" not in caplog.text
+    assert "recovered" not in caplog.text
+
+    # Transport recovers within the grace period — hiccup logged + counted
+    wirer.set(connected=True)
+    with caplog.at_level(logging.INFO):
+        mock_coordinator._process_connection_state(1030.0)
+    assert "recovered on /dev/ttyUSB0 after 30 s" in caplog.text
+    assert "brief interruption, 1 in last 24 h" in caplog.text
+    assert "Connection to RAMSES RF gateway lost" not in caplog.text
+    assert len(mock_coordinator._conn_hiccups) == 1
+    # A hiccup never touches the user-facing connection state
+    assert mock_coordinator.is_connected is True
+
+
+async def test_connection_loss_warns_only_after_grace(
+    mock_coordinator: RamsesCoordinator,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A persisting loss escalates to the warning only past the grace."""
+    mock_coordinator._port_name = "/dev/ttyUSB0"
+    mock_coordinator._is_connected = True
+    wirer = _ConnStateWirer(mock_coordinator, monkeypatch)
+
+    wirer.set(connected=False)
+    with caplog.at_level(logging.WARNING):
+        mock_coordinator._process_connection_state(1000.0)
+        mock_coordinator._process_connection_state(1119.0)
+    assert "Connection to RAMSES RF gateway lost" not in caplog.text
+    assert mock_coordinator.is_connected is True
+
+    with caplog.at_level(logging.WARNING):
+        mock_coordinator._process_connection_state(1121.0)
+    assert (
+        "Connection to RAMSES RF gateway lost on /dev/ttyUSB0" in caplog.text
+    )
+    assert mock_coordinator.is_connected is False
+
+    # Recovery after a warned loss
+    wirer.set(connected=True)
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        mock_coordinator._process_connection_state(1150.0)
+    assert "restored on /dev/ttyUSB0 after 150 s" in caplog.text
+    assert mock_coordinator.is_connected is True
+    # A warned loss is not counted as a hiccup
+    assert len(mock_coordinator._conn_hiccups) == 0
+
+
+async def test_connection_hiccup_threshold_raises_notification(
+    mock_coordinator: RamsesCoordinator,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Repeated hiccups create (and decaying hiccups dismiss) a notification."""
+    mock_coordinator._port_name = "/dev/ttyUSB0"
+    mock_coordinator._is_connected = True
+    wirer = _ConnStateWirer(mock_coordinator, monkeypatch)
+    create_notify = MagicMock()
+    dismiss_notify = MagicMock()
+    monkeypatch.setattr(
+        "custom_components.ramses_cc.coordinator.async_create_notification",
+        create_notify,
+    )
+    monkeypatch.setattr(
+        "custom_components.ramses_cc.coordinator.async_dismiss_notification",
+        dismiss_notify,
+    )
+
+    # Four hiccups — below the threshold, no notification
+    now = 1000.0
+    for _ in range(4):
+        wirer.set(connected=False)
+        mock_coordinator._process_connection_state(now)
+        wirer.set(connected=True)
+        now += 30.0
+        mock_coordinator._process_connection_state(now)
+        now += 30.0
+    assert len(mock_coordinator._conn_hiccups) == 4
+    create_notify.assert_not_called()
+
+    # Fifth hiccup crosses the threshold
+    wirer.set(connected=False)
+    mock_coordinator._process_connection_state(now)
+    wirer.set(connected=True)
+    now += 30.0
+    mock_coordinator._process_connection_state(now)
+    create_notify.assert_called_once()
+    assert create_notify.call_args[0][1] == "connection_unstable"
+    assert mock_coordinator._conn_hiccup_notified is True
+
+    # Decay: once all hiccups age out of the 24 h window, the
+    # notification is dismissed on a later tick.
+    create_notify.reset_mock()
+    mock_coordinator._process_connection_state(now + 86400.0 + 1.0)
+    dismiss_notify.assert_called_once_with(
+        mock_coordinator.hass, "connection_unstable"
+    )
+    assert mock_coordinator._conn_hiccup_notified is False
+
+
+async def test_connection_watchdog_ignores_intentional_shutdown(
+    mock_coordinator: RamsesCoordinator,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The watchdog stays quiet once shutdown is flagged intentional."""
+    mock_coordinator._shutdown_intentional = True
+    wirer = _ConnStateWirer(mock_coordinator, monkeypatch)
+    wirer.set(connected=False)
+    with caplog.at_level(logging.DEBUG):
+        mock_coordinator._process_connection_state(1000.0)
+    assert mock_coordinator._conn_loss_since is None
+    assert caplog.text == "" or "interrupted" not in caplog.text
+
+
+async def test_stop_client_is_intentional_and_warns_not(
+    mock_coordinator: RamsesCoordinator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Reload/restart must not log the misleading 'Connection lost' warning."""
+    mock_coordinator._port_name = "/dev/ttyUSB0"
+    mock_coordinator._is_connected = True
+    cast(Any, mock_coordinator.client).stop = AsyncMock()
+
+    with caplog.at_level(logging.INFO):
+        await mock_coordinator._async_stop_client()
+
+    assert "Connection to RAMSES RF gateway lost" not in caplog.text
+    assert "intentional shutdown or reload" in caplog.text
+    assert mock_coordinator.is_connected is False
+    assert mock_coordinator._shutdown_intentional is True
+
+
 async def test_coordinator_update_schema_commands(
     mock_coordinator: RamsesCoordinator,
 ) -> None:
