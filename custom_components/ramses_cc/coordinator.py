@@ -145,6 +145,7 @@ from .discovery import DiscoveryManager
 from .fan_handler import RamsesFanHandler
 from .helpers import (
     clear_async_attr_cache,
+    device_entries_for_config_entry,
     device_parent_fan,
     device_slug,
     engine_transport,
@@ -5897,7 +5898,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
         if self.entry.entry_id is None:
             return
         dev_reg = dr.async_get(self.hass)
-        registry_entries = dr.async_entries_for_config_entry(
+        registry_entries = device_entries_for_config_entry(
             dev_reg, self.entry.entry_id
         )
         # HGI (18:) devices are transport/pool members configured via the
