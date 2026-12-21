@@ -833,6 +833,14 @@ class RamsesMqttPoolBridge:
             self._adapter.on_broker_connected()
         else:
             _LOGGER.warning("MqttPoolBridge: broker disconnected, pausing")
+            # Broker loss means no LWT offline can ever arrive for the
+            # children, so the online state of every HGI is unproven
+            # until it re-announces itself.  Clear the set so the
+            # RX-inference fallback (issue 1185) is re-armed — without
+            # this a broker restart leaves children permanently offline
+            # even when RF traffic resumes, because the HGI stays in
+            # _online_hgis from before the outage.
+            self._online_hgis.clear()
             self._adapter.on_broker_disconnected()
 
     # -- Helpers --------------------------------------------------------
