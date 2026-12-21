@@ -227,6 +227,38 @@ def _resolve_single_slot_conflicts(
     return result
 
 
+def _preserve_existing_main_tcs(
+    fragment: dict[str, Any], current_schema: dict[str, Any]
+) -> dict[str, Any]:
+    """Drop ``main_tcs`` from a CTL fragment when a valid one exists.
+
+    The CTL branch of ``generate_schema_entry`` always puts
+    ``main_tcs: <device_id>`` in its fragment, and the accept paths merge
+    the fragment with precedence — so accepting a second controller would
+    silently replace the existing ``main_tcs`` and redirect every
+    controller-less accept to the wrong system (issue 1500).
+
+    An existing ``main_tcs`` is kept when it points at a device that is
+    still in the schema (a dict entry).  When none is set — or it is
+    stale, e.g. its controller was removed — the fragment's value stands,
+    so first accepts and self-healing behave as before.
+
+    :param fragment: The schema fragment from generate_schema_entry.
+    :param current_schema: The current schema (before merge).
+    :return: A possibly-modified fragment without a conflicting main_tcs.
+    """
+    if SZ_MAIN_TCS not in fragment:
+        return fragment
+    existing = current_schema.get(SZ_MAIN_TCS)
+    if isinstance(existing, str) and isinstance(
+        current_schema.get(existing), dict
+    ):
+        result = copy.deepcopy(fragment)
+        result.pop(SZ_MAIN_TCS, None)
+        return result
+    return fragment
+
+
 class _MockServiceCall:
     """Minimal ServiceCall stand-in when invoking handler internally.
 
@@ -1696,6 +1728,7 @@ class RamsesServiceHandler:
         # the existing device, which becomes an orphan and gets re-discovered
         # — causing an infinite discovery loop.
         fragment = _resolve_single_slot_conflicts(fragment, cleaned, device_id)
+        fragment = _preserve_existing_main_tcs(fragment, cleaned)
 
         if has_existing_root:
             # Strip the device's root entry from the fragment so deep_merge
