@@ -98,6 +98,7 @@ from .const import (
     SZ_PACKETS,
     SZ_TR_CLASS,
     SZ_TR_COMMENT,
+    SZ_TR_DISABLED,
     SZ_TR_NAME,
     SZ_TR_OWNER,
     SZ_TR_SKIPPED,
@@ -108,6 +109,99 @@ from .schemas import migrate_known_list_traits, order_schema
 from .zigbee import build_zigbee_url
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def owner_choices(schema: dict[str, Any]) -> list[str]:
+    """Return the owner names a non-gateway device may be accepted with.
+
+    The schema's root ``_owner`` first — it is the preselected default,
+    preserving the long-standing "empty means root owner" behaviour —
+    then the distinct owners of accepted gateways (HGI entries that are
+    not disabled/skipped) that differ from it
+    (https://github.com/ramses-rf/ramses_cc/issues/1482).
+
+    :param schema: The config entry schema dict.
+    :return: Choice list, the default first; never empty.
+    """
+    root = schema.get(SZ_OWNER)
+    first = root if isinstance(root, str) and root else "me"
+    choices = [first]
+    for dev_id, entry in schema.items():
+        if not (isinstance(dev_id, str) and is_hgi_id(dev_id)):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        if (
+            entry.get(SZ_TR_DISABLED) is True
+            or entry.get(SZ_TR_SKIPPED) is True
+        ):
+            continue
+        owner = entry.get(SZ_TR_OWNER)
+        if isinstance(owner, str) and owner and owner not in choices:
+            choices.append(owner)
+    return choices
+
+
+def device_owner_choices(schema: dict[str, Any], device_id: str) -> list[str]:
+    """Return owner_choices, extended with the device's existing owner.
+
+    A device already in the schema may carry a deliberate foreign owner
+    (multi-dwelling setups).  That owner must remain representable in the
+    review form — and survive a form submission unchanged — even when no
+    gateway carries it, so it is appended to the choices for this device
+    (https://github.com/ramses-rf/ramses_cc/issues/1482).
+
+    :param schema: The config entry schema dict.
+    :param device_id: The device the form field is for.
+    :return: Choice list, the default first; never empty.
+    """
+    choices = owner_choices(schema)
+    entry = schema.get(device_id)
+    if isinstance(entry, dict):
+        existing = entry.get(SZ_TR_OWNER)
+        if isinstance(existing, str) and existing and existing not in choices:
+            choices = [*choices, existing]
+    return choices
+
+
+def effective_device_owner(
+    device_id: str,
+    requested: str | None,
+    root_owner: str,
+    choices: list[str],
+) -> str:
+    """Resolve the owner for a device accepted in review_discovered.
+
+    Gateways (18:) define owners freely — any non-empty name is kept.
+    Other devices may only take a gateway owner's name; anything else is
+    coerced to the root owner with a warning, since a mistyped owner
+    silently marks the device foreign and removes it from discovery
+    (issue 1482).  Empty input — or the first choice, which *is* the
+    default entry — resolves to the current root owner, so renaming the
+    root owner in the same form still propagates.
+
+    :param device_id: The device being accepted.
+    :param requested: The submitted per-device owner input.
+    :param root_owner: The effective root owner for this submission.
+    :param choices: The owner_choices list for the current schema.
+    :return: The owner to write into the device's schema entry.
+    """
+    name = (requested or "").strip()
+    if not name or (choices and name == choices[0]):
+        return root_owner
+    if is_hgi_id(device_id):
+        return name
+    if name in choices:
+        return name
+    _LOGGER.warning(
+        "review_discovered: owner %r for %s is not a gateway owner, "
+        "using root owner %r instead",
+        name,
+        device_id,
+        root_owner,
+    )
+    return root_owner
+
 
 # Selector option values for the primary-port picker. These are stable
 # keys translated via selector.choose_serial_port.options.* in the
@@ -3897,10 +3991,17 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                     changed = True
                     continue
                 if action == SZ_ACCEPT:
-                    # Accept the device — this generates a schema entry
+                    # Accept the device — this generates a schema entry.
+                    # The metadata owner gets the same validated value that
+                    # is written to the schema entry below (issue 1482).
                     accepted = coordinator.discovery_manager.accept_device(
                         device_id,
-                        owner=user_input.get(f"owner_{device_id}"),
+                        owner=effective_device_owner(
+                            device_id,
+                            user_input.get(f"owner_{device_id}"),
+                            root_owner,
+                            device_owner_choices(config_schema, device_id),
+                        ),
                         ctl_id=ctl_id,
                     )
                     # An accepted HGI changes pool/transport composition
@@ -3944,13 +4045,11 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                             # Use per-device owner if provided, else root
                             # owner. Lets user accept device (create entities)
                             # while tagging as foreign (e.g. neighbour's FAN).
-                            per_device_owner = (
-                                user_input.get(f"owner_{device_id}", "") or ""
-                            ).strip()
-                            dev_entry[SZ_TR_OWNER] = (
-                                per_device_owner
-                                if per_device_owner
-                                else root_owner
+                            dev_entry[SZ_TR_OWNER] = effective_device_owner(
+                                device_id,
+                                user_input.get(f"owner_{device_id}"),
+                                root_owner,
+                                device_owner_choices(config_schema, device_id),
                             )
                             # save _preferred_type for HGI
                             # devices and update _comment.
@@ -4053,13 +4152,11 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                     if isinstance(dev_entry, dict):
                         dev_entry[SZ_TR_CLASS] = str(suggested_cls)
                         # Apply per-device owner if provided, else root owner
-                        per_device_owner = (
-                            user_input.get(f"owner_{device_id}", "") or ""
-                        ).strip()
-                        dev_entry[SZ_TR_OWNER] = (
-                            per_device_owner
-                            if per_device_owner
-                            else root_owner
+                        dev_entry[SZ_TR_OWNER] = effective_device_owner(
+                            device_id,
+                            user_input.get(f"owner_{device_id}"),
+                            root_owner,
+                            device_owner_choices(config_schema, device_id),
                         )
                         changed = True
                         class_updates.append(device_id)
@@ -4080,19 +4177,14 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                     # Keep existing _class — but still apply owner
                     dev_entry = config_schema.get(device_id)
                     if isinstance(dev_entry, dict):
-                        per_device_owner = (
-                            user_input.get(f"owner_{device_id}", "") or ""
-                        ).strip()
-                        if per_device_owner or dev_entry.get(SZ_TR_OWNER) != (
-                            per_device_owner
-                            if per_device_owner
-                            else root_owner
-                        ):
-                            dev_entry[SZ_TR_OWNER] = (
-                                per_device_owner
-                                if per_device_owner
-                                else root_owner
-                            )
+                        new_owner = effective_device_owner(
+                            device_id,
+                            user_input.get(f"owner_{device_id}"),
+                            root_owner,
+                            device_owner_choices(config_schema, device_id),
+                        )
+                        if dev_entry.get(SZ_TR_OWNER) != new_owner:
+                            dev_entry[SZ_TR_OWNER] = new_owner
                             changed = True
                 # "keep" or "skip" — do nothing to _class, schema stays as-is
                 # Clear the mismatch flag for both "update_class" and "keep"
@@ -4118,13 +4210,11 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                     if isinstance(dev_entry, dict):
                         dev_entry[SZ_TR_CLASS] = str(entry.device.likely_type)
                         # Apply per-device owner if provided, else root owner
-                        per_device_owner = (
-                            user_input.get(f"owner_{device_id}", "") or ""
-                        ).strip()
-                        dev_entry[SZ_TR_OWNER] = (
-                            per_device_owner
-                            if per_device_owner
-                            else root_owner
+                        dev_entry[SZ_TR_OWNER] = effective_device_owner(
+                            device_id,
+                            user_input.get(f"owner_{device_id}"),
+                            root_owner,
+                            device_owner_choices(config_schema, device_id),
                         )
                         # Clear _skipped — adding a class means the user
                         # has reviewed and confirmed the device.  Leaving
@@ -4498,15 +4588,38 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                     ],
                 )
             )
-            form_fields[
-                prob.Optional(
-                    f"owner_{device_id}",
-                    description={
-                        "label": f"Owner for {device_id} (overrides "
-                        "root owner)"
-                    },
+            if is_hgi_id(device_id):
+                # Gateways define owners — free text is allowed here; the
+                # first accepted gateway's owner effectively becomes the
+                # root owner for everything else (issue 1482).
+                form_fields[
+                    prob.Optional(
+                        f"owner_{device_id}",
+                        description={
+                            "label": f"Owner for {device_id} (overrides "
+                            "root owner)"
+                        },
+                    )
+                ] = selector.TextSelector()
+            else:
+                # Any other device takes the owner of a gateway: free text
+                # here only ever invited typos that silently marked the
+                # device foreign and removed it from discovery (issue 1482).
+                _owners = device_owner_choices(config_schema, device_id)
+                form_fields[
+                    prob.Optional(
+                        f"owner_{device_id}",
+                        default=_owners[0],
+                        description={
+                            "label": f"Owner for {device_id} (overrides "
+                            "root owner)"
+                        },
+                    )
+                ] = selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_owners,
+                    )
                 )
-            ] = selector.TextSelector()
 
             # for HGI devices, add a _preferred_type selector
             # so the user can set the transport preference when accepting.
@@ -4648,16 +4761,42 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                 if isinstance(config_schema_for_prefill.get(device_id), dict)
                 else ""
             )
-            form_fields[
-                prob.Optional(
-                    f"owner_{device_id}",
-                    description={
-                        "label": f"Owner for {device_id} (overrides "
-                        "root owner)",
-                        "suggested_value": existing_dev_owner,
-                    },
+            if is_hgi_id(device_id):
+                # Gateways define owners — free text stays (issue 1482).
+                form_fields[
+                    prob.Optional(
+                        f"owner_{device_id}",
+                        description={
+                            "label": f"Owner for {device_id} (overrides "
+                            "root owner)",
+                            "suggested_value": existing_dev_owner,
+                        },
+                    )
+                ] = selector.TextSelector()
+            else:
+                # Non-gateways pick an existing owner — free text invited
+                # typos that silently marked the device foreign and removed
+                # it from discovery (issue 1482).  Default to the device's
+                # current owner so an untouched form changes nothing.
+                _owners = device_owner_choices(
+                    config_schema_for_prefill, device_id
                 )
-            ] = selector.TextSelector()
+                form_fields[
+                    prob.Optional(
+                        f"owner_{device_id}",
+                        default=(
+                            existing_dev_owner
+                            if existing_dev_owner in _owners
+                            else _owners[0]
+                        ),
+                        description={
+                            "label": f"Owner for {device_id} (overrides "
+                            "root owner)"
+                        },
+                    )
+                ] = selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=_owners)
+                )
 
         # Add form fields for missing_class devices
         for entry in missing_class_only:
@@ -4693,16 +4832,42 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                 if isinstance(config_schema_for_prefill.get(device_id), dict)
                 else ""
             )
-            form_fields[
-                prob.Optional(
-                    f"owner_{device_id}",
-                    description={
-                        "label": f"Owner for {device_id} (overrides "
-                        "root owner)",
-                        "suggested_value": existing_dev_owner,
-                    },
+            if is_hgi_id(device_id):
+                # Gateways define owners — free text stays (issue 1482).
+                form_fields[
+                    prob.Optional(
+                        f"owner_{device_id}",
+                        description={
+                            "label": f"Owner for {device_id} (overrides "
+                            "root owner)",
+                            "suggested_value": existing_dev_owner,
+                        },
+                    )
+                ] = selector.TextSelector()
+            else:
+                # Non-gateways pick an existing owner — free text invited
+                # typos that silently marked the device foreign and removed
+                # it from discovery (issue 1482).  Default to the device's
+                # current owner so an untouched form changes nothing.
+                _owners = device_owner_choices(
+                    config_schema_for_prefill, device_id
                 )
-            ] = selector.TextSelector()
+                form_fields[
+                    prob.Optional(
+                        f"owner_{device_id}",
+                        default=(
+                            existing_dev_owner
+                            if existing_dev_owner in _owners
+                            else _owners[0]
+                        ),
+                        description={
+                            "label": f"Owner for {device_id} (overrides "
+                            "root owner)"
+                        },
+                    )
+                ] = selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=_owners)
+                )
 
         # Add form fields for name mismatch zones.
         # The controller's 0004 name is authoritative for _name.
