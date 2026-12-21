@@ -3830,6 +3830,68 @@ class TestNameMismatch:
         assert d["scan_zone_index"] == "01"
         assert d["scan_bound_to"] == "01:111111"
 
+    def test_sync_revives_in_schema_removed_devices(self) -> None:
+        """In-schema REMOVED devices revive to ACCEPTED (issue 1428).
+
+        The schema is the source of truth for acceptance: a device that
+        is in it must not linger as REMOVED in the discovery UI forever —
+        e.g. after correcting an accidental foreign owner tag.
+        """
+        scan = make_mock_scan([])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+        manager.metadata = {
+            "04:056053": DeviceMetadata(
+                status=DiscoveryStatus.REMOVED, enabled=False
+            ),
+        }
+
+        manager.sync_with_schema(schema_device_ids={"04:056053"})
+
+        meta = manager.metadata["04:056053"]
+        assert meta.status == DiscoveryStatus.ACCEPTED
+        assert meta.enabled is True
+
+    def test_sync_does_not_revive_foreign_devices(self) -> None:
+        """Foreign devices stay REMOVED even when in the schema."""
+        scan = make_mock_scan([])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+        manager.metadata = {
+            "04:056053": DeviceMetadata(
+                status=DiscoveryStatus.ACCEPTED, enabled=True
+            ),
+        }
+
+        manager.sync_with_schema(
+            schema_device_ids={"04:056053"},
+            foreign_device_ids={"04:056053"},
+        )
+
+        assert manager.metadata["04:056053"].status == DiscoveryStatus.REMOVED
+
+    def test_sync_does_not_revive_skipped_or_hgi_candidates(self) -> None:
+        """Skipped entries and ownerless HGI candidates stay deferred."""
+        scan = make_mock_scan([])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+        manager.metadata = {
+            "04:056053": DeviceMetadata(status=DiscoveryStatus.REMOVED),
+            "18:001122": DeviceMetadata(status=DiscoveryStatus.REMOVED),
+        }
+
+        manager.sync_with_schema(
+            schema_device_ids={"04:056053", "18:001122"},
+            schema={
+                "04:056053": {
+                    "_class": "TRV",
+                    "_owner": "me",
+                    "_skipped": True,
+                },
+                "18:001122": {"_class": "HGI"},
+            },
+        )
+
+        assert manager.metadata["04:056053"].status == DiscoveryStatus.REMOVED
+        assert manager.metadata["18:001122"].status == DiscoveryStatus.REMOVED
+
     def test_sync_removed_from_schema_edge_cases(self) -> None:
         """Test sync_with_schema skips active HGI and removes foreign devices."""
         meta_hgi = DeviceMetadata(

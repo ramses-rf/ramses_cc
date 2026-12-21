@@ -768,6 +768,31 @@ class DiscoveryManager:
                 )
             elif (
                 device_id in schema_device_ids
+                and meta.status == DiscoveryStatus.REMOVED
+                and device_id not in self._schema_skipped_ids
+                and not (
+                    is_hgi_id(device_id)
+                    and device_id in self._schema_no_owner_ids
+                )
+            ):
+                # Revival: the device is back in the schema (re-added by
+                # hand, or its owner corrected after an accidental
+                # foreign tag — issue 1428).  The schema is the source
+                # of truth for acceptance, so a REMOVED device that is
+                # in it must not linger as removed in the discovery UI
+                # forever.  Foreign-owner devices never reach here (they
+                # are forced to REMOVED above); _skipped entries and
+                # ownerless HGI candidates stay deferred as before.
+                meta.status = DiscoveryStatus.ACCEPTED
+                meta.enabled = True
+                self.metadata[device_id] = meta
+                _LOGGER.info(
+                    "DiscoveryManager: device %s is in schema but had "
+                    "REMOVED status, revived to ACCEPTED (issue 1428)",
+                    device_id,
+                )
+            elif (
+                device_id in schema_device_ids
                 and meta.status == DiscoveryStatus.NEW
             ):
                 # Device is in the schema (e.g. added manually via the schema
