@@ -3405,6 +3405,92 @@ async def test_accept_discovered_device_with_schema_entry(
     handler.async_discover_known_devices.assert_called_once()
 
 
+async def test_accept_discovered_device_owner_written_as_owner(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """The owner param lands in _owner, not _alias (issue 1485).
+
+    Everything that reasons about acceptance keys off _owner: the review
+    logic treats ownerless entries as not-yours, the accept gate requires
+    a truthy _owner, and clear-cache preserves foreign-owned entries keyed
+    by _owner.  Writing the value as _alias meant schema-side acceptance
+    never registered.
+    """
+    handler = make_service_handler_with_discovery(mock_coordinator)
+    # generate_schema_entry always ensures a root-level device entry
+    schema_entry = {
+        "04:056053": {},
+        "01:145038": {SZ_ZONES: {"02": {SZ_SENSOR: "04:056053"}}},
+    }
+    entry = make_mock_discovery_entry("04:056053", schema_entry=schema_entry)
+    mock_coordinator.discovery_manager.accept_device.return_value = entry
+
+    mock_client = MagicMock()
+    mock_engine = MagicMock()
+    mock_engine._include = []
+    mock_engine.include_list = mock_engine._include
+    mock_engine.add_to_include = lambda d: (
+        mock_engine._include.append(d)
+        if d not in mock_engine._include
+        else None
+    )
+    mock_engine.remove_from_include = lambda d: (
+        mock_engine._include.remove(d) if d in mock_engine._include else None
+    )
+    mock_client._engine = mock_engine
+    mock_client.engine = mock_client._engine
+    mock_dev_filter = MagicMock()
+    mock_dev_filter._include = []
+    mock_dev_filter.include_list = mock_dev_filter._include
+    mock_dev_filter.add_to_include = lambda d: (
+        mock_dev_filter._include.append(d)
+        if d not in mock_dev_filter._include
+        else None
+    )
+    mock_dev_filter.remove_from_include = lambda d: (
+        mock_dev_filter._include.remove(d)
+        if d in mock_dev_filter._include
+        else None
+    )
+    mock_client._device_filter = mock_dev_filter
+    mock_client.device_filter = mock_client._device_filter
+    mock_coordinator.client = mock_client
+
+    handler.async_discover_known_devices = AsyncMock()
+
+    call = MagicMock()
+    call.data = {"device_id": "04:056053", "owner": "henk"}
+
+    await handler.async_accept_discovered_device(call)
+
+    schema = mock_coordinator.options.get(CONF_SCHEMA, {})
+    dev_entry = schema.get("04:056053", {})
+    assert dev_entry.get(SZ_TR_OWNER) == "henk"
+    assert "_alias" not in dev_entry
+
+
+async def test_accept_discovered_device_owner_not_overwritten(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """An existing user-authored _owner is never overwritten (issue 1485)."""
+    handler = make_service_handler_with_discovery(mock_coordinator)
+    schema_entry = {"04:056053": {SZ_TR_OWNER: "neighbour"}}
+    entry = make_mock_discovery_entry("04:056053", schema_entry=schema_entry)
+    mock_coordinator.discovery_manager.accept_device.return_value = entry
+
+    mock_coordinator.client = None
+
+    handler.async_discover_known_devices = AsyncMock()
+
+    call = MagicMock()
+    call.data = {"device_id": "04:056053", "owner": "henk"}
+
+    await handler.async_accept_discovered_device(call)
+
+    schema = mock_coordinator.options.get(CONF_SCHEMA, {})
+    assert schema.get("04:056053", {}).get(SZ_TR_OWNER) == "neighbour"
+
+
 async def test_accept_discovered_device_no_schema_entry(
     mock_coordinator: RamsesCoordinator,
 ) -> None:
@@ -3427,7 +3513,7 @@ async def test_accept_discovered_device_no_schema_entry(
 async def test_apply_schema_entry_with_owner(
     mock_coordinator: RamsesCoordinator,
 ) -> None:
-    """Test _apply_schema_entry adds owner as _alias in schema."""
+    """Test _apply_schema_entry adds owner as _owner in schema (issue 1485)."""
     handler = RamsesServiceHandler(mock_coordinator)
     mock_client = MagicMock()
     mock_engine = MagicMock()
@@ -3470,8 +3556,11 @@ async def test_apply_schema_entry_with_owner(
     schema = mock_coordinator.options[CONF_SCHEMA]
     assert "01:145038" in schema
     assert schema["01:145038"][SZ_ZONES]["02"][SZ_SENSOR] == "04:056053"
-    # Verify _alias was stored in schema (Phase 4 — no known_list)
-    assert schema["04:056053"]["_alias"] == "henk"
+    # Verify _owner was stored in schema — acceptance, the accept gate
+    # and foreign-owner preservation all key off _owner, not _alias
+    # (issue 1485)
+    assert schema["04:056053"][SZ_TR_OWNER] == "henk"
+    assert "_alias" not in schema["04:056053"]
     # Verify engine include list was updated
     assert "04:056053" in mock_engine._include
 
