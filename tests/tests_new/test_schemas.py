@@ -3487,6 +3487,52 @@ def test_sync_learned_topology_no_backfill_owner_for_hgi_discovery_candidate() -
     assert SZ_TR_OWNER not in result.get("18:999999", {})
 
 
+def test_sync_learned_topology_no_backfill_owner_for_skipped_device() -> None:
+    """Explicitly skipped devices stay ownerless in topology sync (issue 1474).
+
+    ``_skipped`` records a deferred review decision — a deliberate user
+    state.  Stamping the root owner would silently accept the device and
+    drop it from the review queue, exactly like the existing guard for
+    explicitly removed devices.
+    """
+    config: dict[str, Any] = {
+        "04:111111": {"_skipped": True},  # deferred, no _owner
+        "01:123456": {"_class": "CTL"},  # ordinary legacy entry, no _owner
+        SZ_ORPHANS_HEAT: ["01:123456"],
+        SZ_OWNER: "me",
+    }
+    learned: dict[str, Any] = {
+        "01:123456": {"_class": "CTL"},
+    }
+    result = sync_learned_topology(config, learned)
+    assert result is not None
+    # Ordinary legacy entries still inherit the root owner
+    assert result["01:123456"][SZ_TR_OWNER] == "me"
+    # The skipped device stays ownerless and keeps its marker
+    assert SZ_TR_OWNER not in result.get("04:111111", {})
+    assert result["04:111111"].get("_skipped") is True
+
+
+def test_sync_learned_topology_no_backfill_owner_for_skipped_active_device() -> (
+    None
+):
+    """Skipped guard also applies in the active-device loop (issue 1474).
+
+    A skipped device that is RF-active must not inherit the root owner
+    via the existing-entry branch either.
+    """
+    config: dict[str, Any] = {
+        "04:111111": {"_skipped": True},  # deferred, no _owner
+        SZ_OWNER: "me",
+    }
+    learned: dict[str, Any] = {
+        "04:111111": {"_class": "TRV"},  # active in the learned topology
+    }
+    result = sync_learned_topology(config, learned)
+    if result is not None:
+        assert SZ_TR_OWNER not in result.get("04:111111", {})
+
+
 def test_sync_learned_topology_no_backfill_owner_when_no_root_owner() -> None:
     """No _owner backfill when schema has no root _owner."""
     config: dict[str, Any] = {

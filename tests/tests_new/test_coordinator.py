@@ -51,6 +51,7 @@ from custom_components.ramses_cc.const import (
     SZ_TR_CLASS,
     SZ_TR_COMMANDS,
     SZ_TR_OWNER,
+    SZ_TR_SKIPPED,
     build_hgi_comment,
 )
 from custom_components.ramses_cc.coordinator import (
@@ -1069,6 +1070,47 @@ async def test_setup_uses_merged_schema_on_success(
 
         # Ensure the coordinator's client attribute was set to our mock
         assert coordinator.client is mock_client
+
+
+async def test_setup_owner_backfill_preserves_skipped_devices(
+    mock_hass: MagicMock, mock_entry: MagicMock
+) -> None:
+    """Startup owner backfill leaves _skipped entries ownerless (issue 1474).
+
+    Schemas saved before owner tracking get _owner stamped so that
+    eligible_devices() does not gate them out — but an explicitly skipped
+    device is a deferred decision: stamping it would silently accept the
+    device and drop it from the review queue.  Ordinary legacy entries and
+    HGI candidates behave as before.
+    """
+    coordinator = RamsesCoordinator(mock_hass, mock_entry)
+
+    config_schema: dict[str, Any] = {
+        SZ_OWNER: "me",
+        # ordinary legacy ownerless entry — must inherit the root owner
+        "04:056053": {"_class": "TRV"},
+        # explicitly deferred in review — must stay ownerless
+        "04:056054": {"_class": "TRV", SZ_TR_SKIPPED: True},
+        # already owned — must not be overwritten
+        "04:056055": {"_class": "TRV", SZ_TR_OWNER: "neighbour"},
+        # HGI discovery candidate — must stay ownerless (issue 1119)
+        "18:001122": {"_class": "HGI"},
+    }
+    coordinator.options[CONF_SCHEMA] = config_schema
+
+    cast(Any, coordinator.store).async_load = AsyncMock(
+        return_value={SZ_CLIENT_STATE: {SZ_SCHEMA: {}}}
+    )
+    mock_client = MagicMock()
+    cast(Any, mock_client).start = AsyncMock()
+    cast(Any, coordinator)._create_client = MagicMock(return_value=mock_client)
+
+    await coordinator.async_setup()
+
+    assert config_schema["04:056053"][SZ_TR_OWNER] == "me"
+    assert SZ_TR_OWNER not in config_schema["04:056054"]
+    assert config_schema["04:056055"][SZ_TR_OWNER] == "neighbour"
+    assert SZ_TR_OWNER not in config_schema["18:001122"]
 
 
 async def test_update_device_name_fallback_to_id(

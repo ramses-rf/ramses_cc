@@ -1181,6 +1181,11 @@ class RamsesCoordinator(DataUpdateCoordinator):
                     and SZ_TR_OWNER not in dev_entry
                 ):
                     continue
+                if dev_entry.get(SZ_TR_SKIPPED):
+                    # Explicitly deferred in review — stamping the root
+                    # owner would silently accept the device and drop it
+                    # from the review queue (issue 1474).
+                    continue
                 if is_hgi_id(dev_id) and (
                     dev_entry.get("_class", "").upper() == DevType.HGI
                     or dev_entry.get("_removed_from_pool")
