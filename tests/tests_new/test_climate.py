@@ -496,10 +496,15 @@ async def test_zone_modes_and_actions(
     mock_device.mode = MagicMock(return_value=None)
     assert zone.hvac_mode is None
 
+    # System AWAY no longer reports AUTO: schedule-following is normal
+    # heating operation (HEAT), with the away preset carrying the state
     mock_device.tcs.system_mode = MagicMock(
         return_value={SZ_SYSTEM_MODE: SystemMode.AWAY}
     )
-    assert zone.hvac_mode == HVACMode.AUTO
+    mock_device.mode = MagicMock(
+        return_value={SZ_SETPOINT: 15.0, SZ_MODE: ZoneMode.SCHEDULE}
+    )
+    assert zone.hvac_mode == HVACMode.HEAT
 
     mock_device.tcs.system_mode = MagicMock(
         return_value={SZ_SYSTEM_MODE: SystemMode.HEAT_OFF}
@@ -512,34 +517,73 @@ async def test_zone_modes_and_actions(
     mock_device.mode = MagicMock(return_value=None)
     assert zone.hvac_mode is None
 
-    # Config checks for Off vs Heat
+    # Config checks for Off vs Heat: only a PERMANENT override at/below
+    # min_temp is a frost hold (OFF); overrides above min_temp are HEAT
+    mock_device.thermal_mode = MagicMock(return_value=ThermalMode.HEAT)
     assert zone.hvac_modes == [
         HVACMode.OFF,
         HVACMode.HEAT,
         HVACMode.AUTO,
         HVACMode.COOL,
     ]
+    # ...on heating-only systems (no thermal mode) COOL is not offered
+    mock_device.thermal_mode = MagicMock(return_value=None)
+    assert zone.hvac_modes == [
+        HVACMode.OFF,
+        HVACMode.HEAT,
+        HVACMode.AUTO,
+    ]
+
+    mock_device.mode = MagicMock(
+        return_value={SZ_SETPOINT: 4.0, SZ_MODE: ZoneMode.PERMANENT}
+    )
+    assert zone.hvac_mode == HVACMode.OFF  # Below min_temp
+
     mock_device.mode = MagicMock(
         return_value={SZ_SETPOINT: 4.0, SZ_MODE: ZoneMode.ADVANCED}
     )
-    assert zone.hvac_mode == HVACMode.OFF  # Below min_temp
+    assert zone.hvac_mode == HVACMode.HEAT  # not a permanent frost hold
 
     mock_device.mode = MagicMock(
         return_value={SZ_SETPOINT: 20.0, SZ_MODE: ZoneMode.ADVANCED}
     )
     assert zone.hvac_mode == HVACMode.HEAT
 
+    # A schedule sitting at/below min_temp is not off (issue 1434)
+    mock_device.mode = MagicMock(
+        return_value={SZ_SETPOINT: 5.0, SZ_MODE: ZoneMode.SCHEDULE}
+    )
+    assert zone.hvac_mode == HVACMode.HEAT
+
     # Config checks for Off vs Heat when config is None (default min_temp 5.0)
     mock_device.config = MagicMock(return_value=None)
     mock_device.mode = MagicMock(
-        return_value={SZ_SETPOINT: 5.0, SZ_MODE: ZoneMode.ADVANCED}
+        return_value={SZ_SETPOINT: 5.0, SZ_MODE: ZoneMode.PERMANENT}
     )
     assert zone.hvac_mode == HVACMode.OFF
 
     mock_device.mode = MagicMock(
-        return_value={SZ_SETPOINT: 5.5, SZ_MODE: ZoneMode.ADVANCED}
+        return_value={SZ_SETPOINT: 5.5, SZ_MODE: ZoneMode.PERMANENT}
     )
     assert zone.hvac_mode == HVACMode.HEAT
+
+    # A PERMANENT override without a setpoint cannot be distinguished
+    mock_device.mode = MagicMock(return_value={SZ_MODE: ZoneMode.PERMANENT})
+    assert zone.hvac_mode is None
+
+    # A bool setpoint (0x7EFF TRV sentinel) is an unknown setpoint
+    mock_device.mode = MagicMock(
+        return_value={SZ_SETPOINT: False, SZ_MODE: ZoneMode.PERMANENT}
+    )
+    assert zone.hvac_mode is None
+
+    # An actively cooling system reports COOL
+    mock_device.thermal_mode = MagicMock(return_value=ThermalMode.COOL)
+    mock_device.mode = MagicMock(
+        return_value={SZ_SETPOINT: 20.0, SZ_MODE: ZoneMode.SCHEDULE}
+    )
+    assert zone.hvac_mode == HVACMode.COOL
+    mock_device.thermal_mode = MagicMock(return_value=None)
 
     # Restore config for subsequent tests
     mock_device.config = MagicMock(
@@ -617,19 +661,42 @@ async def test_zone_methods_and_services(
     zone.async_write_ha_state = MagicMock()
 
     # 1. set_hvac_mode
-    # Mock async_set_zone_mode to verify calls
+    # HVAC mode changes never create an override (issue 1432):
+    # auto/heat/cool return the zone to its schedule, re-applying the
+    # reported mode is a no-op, and only OFF sends a command (frost hold)
     with patch.object(zone, "async_set_zone_mode") as mock_set:
         # Mock async_reset_zone_mode only for this specific test block
         zone.async_reset_zone_mode = AsyncMock()
 
+        # AUTO (deprecated alias) always returns the zone to its schedule
         await zone.async_set_hvac_mode(HVACMode.AUTO)
         zone.async_reset_zone_mode.assert_called_once()
+        mock_set.assert_not_called()
 
+        # HEAT while already reporting HEAT is a no-op
+        zone.async_reset_zone_mode.reset_mock()
+        mock_device.mode = MagicMock(
+            return_value={SZ_SETPOINT: 21.0, SZ_MODE: ZoneMode.SCHEDULE}
+        )
+        mock_device.config = MagicMock(
+            return_value={"min_temp": 5, "max_temp": 35}
+        )
         await zone.async_set_hvac_mode(HVACMode.HEAT)
-        mock_set.assert_called_with(mode=ZoneMode.PERMANENT, setpoint=25)
+        zone.async_reset_zone_mode.assert_not_called()
+        mock_device.set_frost_mode.assert_not_called()
 
-        # Update test logic for OFF: it calls set_frost_mode directly now
-        mock_set.reset_mock()
+        # HEAT from OFF returns the zone to its schedule
+        mock_device.mode = MagicMock(
+            return_value={SZ_SETPOINT: 5.0, SZ_MODE: ZoneMode.PERMANENT}
+        )
+        await zone.async_set_hvac_mode(HVACMode.HEAT)
+        zone.async_reset_zone_mode.assert_called_once()
+        mock_set.assert_not_called()
+
+        # OFF calls set_frost_mode directly
+        mock_device.mode = MagicMock(
+            return_value={SZ_SETPOINT: 21.0, SZ_MODE: ZoneMode.SCHEDULE}
+        )
         await zone.async_set_hvac_mode(HVACMode.OFF)
         mock_device.set_frost_mode.assert_awaited_once()
         mock_set.assert_not_called()
@@ -683,6 +750,27 @@ async def test_zone_methods_and_services(
         await zone.async_set_temperature(temperature=21.0, until=until)
         mock_set.assert_called_with(
             mode=ZoneMode.TEMPORARY, setpoint=21.0, duration=None, until=until
+        )
+
+    # 3a. set_temperature no-op rule (issue 1432): replaying the current
+    # target without duration/until (e.g. scene restore) creates no override
+    mock_device.setpoint = MagicMock(return_value=21.0)
+    with patch.object(zone, "async_set_zone_mode") as mock_set:
+        await zone.async_set_temperature(temperature=21.0)
+        mock_set.assert_not_called()
+
+        # ...but an explicit duration/until still creates an override
+        dur = td(hours=1)
+        await zone.async_set_temperature(temperature=21.0, duration=dur)
+        mock_set.assert_called_with(
+            mode=ZoneMode.TEMPORARY, setpoint=21.0, duration=dur, until=None
+        )
+
+        # ...and a different target is applied as normal
+        mock_set.reset_mock()
+        await zone.async_set_temperature(temperature=21.5)
+        mock_set.assert_called_with(
+            mode=ZoneMode.ADVANCED, setpoint=21.5, duration=None, until=None
         )
 
     # 4. async_set_zone_mode logic (calculating 'until' from duration)
@@ -974,14 +1062,10 @@ async def test_service_validation_errors(
     zone = RamsesZone(mock_coordinator, mock_zone_dev, mock_description)
 
     # 5. prob.Invalid in async_set_hvac_mode
-    # We patch async_set_zone_mode, which is called by async_set_hvac_mode
-    with (
-        patch.object(
-            zone, "async_set_zone_mode", side_effect=prob.Invalid("Boom")
-        ),
-        pytest.raises(ServiceValidationError, match="validation_error"),
-    ):
-        await zone.async_set_hvac_mode(HVACMode.HEAT)
+    # The OFF path calls set_frost_mode directly on the device
+    mock_zone_dev.set_frost_mode = AsyncMock(side_effect=prob.Invalid("Boom"))
+    with pytest.raises(ServiceValidationError, match="validation_error"):
+        await zone.async_set_hvac_mode(HVACMode.OFF)
 
     # 6. prob.Invalid in async_set_preset_mode (Zone mode fallback)
     with (
@@ -1009,6 +1093,96 @@ async def test_service_validation_errors(
         pytest.raises(ServiceValidationError, match="validation_error"),
     ):
         await zone.async_set_temperature(temperature=20)
+
+
+async def test_zone_scene_restoration(
+    mock_coordinator: MagicMock, mock_description: MagicMock
+) -> None:
+    """Test HA scene restore never leaves an override behind (issue 1432).
+
+    HA replays captured climate state as hvac_mode -> temperature ->
+    preset_mode.  For a zone that was following its schedule this
+    sequence must be lossless, even when the schedule has moved on.
+
+    :param mock_coordinator: The mock coordinator fixture.
+    :param mock_description: The mock description fixture.
+    """
+    mock_device = MagicMock()
+    mock_device.id = "04:000002"
+    mock_device.tcs = MagicMock()
+    mock_device.tcs.system_mode = MagicMock(
+        return_value={SZ_SYSTEM_MODE: SystemMode.AUTO}
+    )
+    mock_device.set_mode = AsyncMock()
+    mock_device.reset_mode = AsyncMock()
+    mock_device.set_frost_mode = AsyncMock()
+    mock_device.config = MagicMock(
+        return_value={"min_temp": 5, "max_temp": 35}
+    )
+
+    zone = RamsesZone(mock_coordinator, mock_device, mock_description)
+    zone.async_write_ha_state = MagicMock()
+
+    # A. Schedule unchanged: replaying heat/21/none creates no override
+    mock_device.mode = MagicMock(
+        return_value={SZ_SETPOINT: 21.0, SZ_MODE: ZoneMode.SCHEDULE}
+    )
+    mock_device.setpoint = MagicMock(return_value=21.0)
+
+    await zone.async_set_hvac_mode(HVACMode.HEAT)  # captured heat
+    await zone.async_set_temperature(temperature=21.0)  # captured 21
+    await zone.async_set_preset_mode(PRESET_NONE)  # captured none
+
+    # the only command sent is preset none returning to the schedule;
+    # no override is ever created
+    mock_device.set_frost_mode.assert_not_awaited()
+    mock_device.reset_mode.assert_not_awaited()
+    assert mock_device.set_mode.await_count == 1
+    _, kwargs = mock_device.set_mode.await_args
+    assert kwargs["mode"] == ZoneMode.SCHEDULE
+
+    # B. Schedule moved 15 -> 18: the stale target briefly creates an
+    # advanced override, but the preset-none restore returns the zone
+    # to its (moved) schedule
+    mock_device.set_mode.reset_mock()
+    mock_device.mode = MagicMock(
+        return_value={SZ_SETPOINT: 18.0, SZ_MODE: ZoneMode.SCHEDULE}
+    )
+    mock_device.setpoint = MagicMock(return_value=18.0)
+
+    await zone.async_set_hvac_mode(HVACMode.HEAT)  # captured heat
+    await zone.async_set_temperature(temperature=15.0)  # captured 15
+    await zone.async_set_preset_mode(PRESET_NONE)  # captured none
+
+    assert mock_device.set_mode.await_count == 2
+    _, first_kwargs = mock_device.set_mode.await_args_list[0]
+    assert first_kwargs["mode"] == ZoneMode.ADVANCED  # transient
+    assert first_kwargs["setpoint"] == 15.0
+    # ...undone by the preset restore: the net result is the schedule
+    _, last_kwargs = mock_device.set_mode.await_args_list[1]
+    assert last_kwargs["mode"] == ZoneMode.SCHEDULE
+
+    # C. Re-applying OFF to a zone already in a frost hold is a no-op
+    mock_device.set_mode.reset_mock()
+    mock_device.mode = MagicMock(
+        return_value={SZ_SETPOINT: 21.0, SZ_MODE: ZoneMode.SCHEDULE}
+    )
+    await zone.async_set_hvac_mode(HVACMode.OFF)
+    mock_device.set_frost_mode.assert_awaited_once()
+
+    mock_device.mode = MagicMock(
+        return_value={SZ_SETPOINT: 5.0, SZ_MODE: ZoneMode.PERMANENT}
+    )
+    mock_device.setpoint = MagicMock(return_value=5.0)
+    await zone.async_set_hvac_mode(HVACMode.OFF)
+    mock_device.set_frost_mode.assert_awaited_once()  # still just once
+
+    # D. OFF -> HEAT restore returns the zone to its schedule
+    mock_device.reset_mode.reset_mock()
+    mock_device.set_mode.reset_mock()
+    await zone.async_set_hvac_mode(HVACMode.HEAT)
+    mock_device.reset_mode.assert_awaited_once()
+    mock_device.set_mode.assert_not_awaited()  # no invented setpoint
 
 
 async def test_zone_extended_coverage(
@@ -1051,10 +1225,16 @@ async def test_zone_extended_coverage(
     # 3. HVAC Mode logic when Config is None (fallback to default 5.0 °C)
     mock_device.config = MagicMock(return_value=None)
     mock_device.mode = MagicMock(
+        return_value={SZ_SETPOINT: 4.0, SZ_MODE: ZoneMode.PERMANENT}
+    )
+    # 4.0 °C <= 5.0 °C default min_temp, permanent hold -> HVACMode.OFF
+    assert zone.hvac_mode == HVACMode.OFF
+
+    mock_device.mode = MagicMock(
         return_value={SZ_SETPOINT: 4.0, SZ_MODE: ZoneMode.ADVANCED}
     )
-    # 4.0 °C <= 5.0 °C default min_temp -> HVACMode.OFF
-    assert zone.hvac_mode == HVACMode.OFF
+    # a non-permanent override at/below min_temp is not a frost hold
+    assert zone.hvac_mode == HVACMode.HEAT
 
     mock_device.mode = MagicMock(
         return_value={SZ_SETPOINT: 20.0, SZ_MODE: ZoneMode.ADVANCED}
@@ -1128,11 +1308,20 @@ async def test_zone_immediate_update_on_commands(
     zone.async_write_ha_state.assert_called()
     zone.async_write_ha_state.reset_mock()
 
-    # 2. Set HVAC Mode: HEAT (calls set_mode)
+    # 2. Set HVAC Mode: HEAT from a frost hold returns the zone to its
+    # schedule (calls reset_mode); re-applying HEAT would be a no-op
+    mock_device.mode = MagicMock(
+        return_value={SZ_SETPOINT: 5.0, SZ_MODE: ZoneMode.PERMANENT}
+    )
+    mock_device.config = MagicMock(
+        return_value={"min_temp": 5, "max_temp": 35}
+    )
+    mock_device.reset_mode.reset_mock()
     await zone.async_set_hvac_mode(HVACMode.HEAT)
-    mock_device.set_mode.assert_awaited()
+    mock_device.reset_mode.assert_awaited()
     zone.async_write_ha_state.assert_called()
     zone.async_write_ha_state.reset_mock()
+    mock_device.mode = MagicMock(return_value=None)
 
     # 3. Set Preset Mode (calls set_mode)
     # Note: Requires target_temperature logic, so we ensure it's not None
@@ -2251,12 +2440,17 @@ async def test_climate_cooling_support(
     assert zone.hvac_mode == HVACMode.COOL
     assert HVACMode.COOL in zone.hvac_modes
 
-    # Act & Assert Zone set hvac_mode to COOL
+    # Act & Assert Zone set hvac_mode to COOL: re-applying the reported
+    # mode is a no-op, and no setpoint is ever invented (issue 1432)
     await zone.async_set_hvac_mode(HVACMode.COOL)
-    assert mock_zone_dev.set_mode.await_count == 1
-    call_kwargs = mock_zone_dev.set_mode.await_args.kwargs
-    assert call_kwargs["mode"] == ZoneMode.PERMANENT
-    assert call_kwargs["setpoint"] == 25
+    assert mock_zone_dev.set_mode.await_count == 0
+    mock_zone_dev.reset_mode.assert_not_awaited()
+
+    # COOL from a non-cool state returns the zone to its schedule
+    mock_zone_dev.thermal_mode = MagicMock(return_value=ThermalMode.HEAT)
+    await zone.async_set_hvac_mode(HVACMode.COOL)
+    mock_zone_dev.reset_mode.assert_awaited_once()
+    assert mock_zone_dev.set_mode.await_count == 0
 
 
 @pytest.mark.parametrize(

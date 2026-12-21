@@ -131,17 +131,23 @@ PRESET_HA_TO_TCS: Final[dict[str, str]] = {
     PRESET_ECO: SystemMode.ECO_BOOST,
 }
 
+# Zones never report AUTO: following the schedule is normal heating
+# operation, so it reports HEAT (overrides are carried by preset_mode).
+# Only a permanent override at/below the minimum setpoint reports OFF
+# (ramses-rf/ramses_cc#1432).
 MODE_ZONE_TO_HA: Final[dict[str, HVACMode]] = {
     ZoneMode.ADVANCED: HVACMode.HEAT,
-    ZoneMode.SCHEDULE: HVACMode.AUTO,
+    ZoneMode.SCHEDULE: HVACMode.HEAT,
     ZoneMode.PERMANENT: HVACMode.HEAT,
     ZoneMode.TEMPORARY: HVACMode.HEAT,
 }
+# Selecting auto/heat/cool returns the Zone to its schedule; only OFF
+# creates an override (a permanent hold at the minimum setpoint)
 MODE_HA_TO_ZONE: Final[dict[HVACMode, str]] = {
     HVACMode.OFF: ZoneMode.PERMANENT,
-    HVACMode.HEAT: ZoneMode.PERMANENT,
+    HVACMode.HEAT: ZoneMode.SCHEDULE,
     HVACMode.AUTO: ZoneMode.SCHEDULE,
-    HVACMode.COOL: ZoneMode.PERMANENT,
+    HVACMode.COOL: ZoneMode.SCHEDULE,
 }
 
 PRESET_ZONE_TO_HA: Final[dict[str, str]] = {
@@ -679,7 +685,6 @@ class RamsesZone(RamsesEntity, ClimateEntity):
     _device: Zone
 
     _attr_icon: str = "mdi:radiator"
-    _attr_hvac_modes: list[HVACMode] = list(MODE_HA_TO_ZONE)
     _attr_precision: float = PRECISION_TENTHS
     _attr_preset_modes: list[str] = list(PRESET_HA_TO_ZONE) + [
         k for k in PRESET_HA_TO_TCS if k not in PRESET_HA_TO_ZONE
@@ -817,15 +822,35 @@ class RamsesZone(RamsesEntity, ClimateEntity):
         return None
 
     @property
+    def hvac_modes(self) -> list[HVACMode]:
+        """Return the list of HVAC modes the Zone supports.
+
+        ``cool`` is offered only on systems that report a thermal mode
+        (e.g. heat pumps seen via 2D49); on heating-only systems it is
+        not a meaningful zone-selectable mode (ramses-rf/ramses_cc#1432).
+
+        :return: The supported HVAC modes.
+        """
+        modes = list(MODE_HA_TO_ZONE)
+        if resolve_async_attr(self, self._device, "thermal_mode") is None:
+            modes.remove(HVACMode.COOL)
+        return modes
+
+    @property
     def hvac_mode(self) -> str | None:
         """Return the Zone's hvac operation ie. heat, cool mode.
+
+        The reported mode is driven by the Zone's operating mode rather
+        than its setpoint: following the schedule (or holding a manual
+        override) is normal heating operation and reports ``heat``. Only
+        a permanent override at/below the minimum setpoint (a frost hold)
+        reports ``off`` — a schedule that happens to sit at the minimum
+        temperature is not off (ramses-rf/ramses_cc#1434).
 
         :return: The HVAC mode.
         """
         system_mode = resolve_async_attr(self, self._device.tcs, "system_mode")
         if system_mode is not None:
-            if system_mode[SZ_SYSTEM_MODE] == SystemMode.AWAY:
-                return cast(str | None, HVACMode.AUTO)
             if system_mode[SZ_SYSTEM_MODE] == SystemMode.HEAT_OFF:
                 return cast(str | None, HVACMode.OFF)
 
@@ -838,24 +863,29 @@ class RamsesZone(RamsesEntity, ClimateEntity):
         # rather than interpreting False as a 0 °C target
         # (ramses-rf/ramses_cc#1381).
         setpoint = mode.get(SZ_SETPOINT)
-        if setpoint is None or isinstance(setpoint, bool):
+        if isinstance(setpoint, bool):
             return None  # unable to determine
 
-        config = resolve_async_attr(self, self._device, "config")
-        min_temp = (
-            float(config["min_temp"])
-            if config
-            and "min_temp" in config
-            and config["min_temp"] is not None
-            else 5.0
-        )
-        if setpoint <= min_temp:
-            return cast(str | None, HVACMode.OFF)
+        if mode.get(SZ_MODE) == ZoneMode.PERMANENT:
+            if setpoint is None:
+                return None  # cannot distinguish a frost hold from a heat hold
+            config = resolve_async_attr(self, self._device, "config")
+            min_temp = (
+                float(config["min_temp"])
+                if config
+                and "min_temp" in config
+                and config["min_temp"] is not None
+                else 5.0
+            )
+            if setpoint <= min_temp:
+                return cast(str | None, HVACMode.OFF)
 
         thermal_mode = resolve_async_attr(self, self._device, "thermal_mode")
         if thermal_mode == ThermalMode.COOL:
             return cast(str | None, HVACMode.COOL)
-        return cast(str | None, HVACMode.HEAT)
+        return cast(
+            str | None, MODE_ZONE_TO_HA.get(mode.get(SZ_MODE), HVACMode.HEAT)
+        )
 
     @property
     def max_temp(self) -> float:
@@ -935,25 +965,31 @@ class RamsesZone(RamsesEntity, ClimateEntity):
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set a Zone to one of its native operating modes.
 
+        Selecting ``auto`` (a deprecated alias), ``heat`` or ``cool``
+        returns the Zone to its schedule; HVAC mode changes never create
+        an override, so no setpoint is invented (ramses-rf/ramses_cc#1432).
+        Re-applying the currently reported mode is a no-op, which makes
+        scene restoration idempotent. Selecting ``off`` applies a
+        permanent override at the minimum (frost) setpoint.
+
         :param hvac_mode: The HVAC mode to set.
         :raises ServiceValidationError: If the mode is invalid.
         """
+        if hvac_mode not in self.hvac_modes:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_hvac_mode",
+                translation_placeholders={"mode": str(hvac_mode)},
+            )
+        if hvac_mode == self.hvac_mode:
+            return  # re-applying the reported mode is a no-op
+
         try:
-            if hvac_mode == HVACMode.AUTO:  # FollowSchedule
-                await self.async_reset_zone_mode()
-            elif hvac_mode in (HVACMode.HEAT, HVACMode.COOL):  # Override
-                await self.async_set_zone_mode(
-                    mode=ZoneMode.PERMANENT, setpoint=25
-                )
-            elif hvac_mode == HVACMode.OFF:  # PermanentOverride, temp = min
+            if hvac_mode == HVACMode.OFF:  # PermanentOverride, temp = min
                 await self._device.set_frost_mode()
                 self.async_write_ha_state()
-            else:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="invalid_hvac_mode",
-                    translation_placeholders={"mode": str(hvac_mode)},
-                )
+            else:  # auto/heat/cool: FollowSchedule
+                await self.async_reset_zone_mode()
 
         except (
             RamsesException,
@@ -1041,6 +1077,20 @@ class RamsesZone(RamsesEntity, ClimateEntity):
         :param kwargs: Additional arguments.
         :raises ServiceValidationError: If validation fails.
         """
+        # Replaying the current target without an explicit duration or
+        # until (e.g. HA scene restoration) must not create an override;
+        # it is a no-op so the Zone keeps following its schedule
+        # (ramses-rf/ramses_cc#1432).
+        target = self.native_target_temperature
+        if (
+            temperature is not None
+            and duration is None
+            and until is None
+            and target is not None
+            and abs(temperature - target) < 0.01
+        ):
+            return
+
         mode = ZoneMode.ADVANCED  #  only setpoint, when permanent/forever?
         if temperature is None and duration is None and until is None:
             mode = ZoneMode.SCHEDULE
