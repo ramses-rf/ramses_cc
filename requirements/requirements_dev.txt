@@ -25,3 +25,7 @@
 # used for testing (incl. HA, pytest*, syrupy, probatio, etc.)
     coverage >= 7.18.0
     pytest_homeassistant == 2026.12.2  # pin here or GH workflows may use betas, stay < 1 week
+    habluetooth == 7.2.1  # transitive via home-assistant-bluetooth (open range >=4.0);
+                          # 10.x dropped util.recover_adapter which the test harness
+                          # patches — every test errors at fixture setup.
+                          # 7.2.1 matches HA 2026.12.x production requirements_all pin
