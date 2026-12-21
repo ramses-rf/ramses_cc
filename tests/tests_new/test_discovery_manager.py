@@ -3704,6 +3704,132 @@ class TestNameMismatch:
         # Assert
         assert "zone 00" not in comments["04:056053"]
 
+    def test_scan_evidence_synced_to_metadata(self) -> None:
+        """Scan evidence lands in metadata as structured fields (issue 1496).
+
+        The panel must not parse device_comments for zone origin: the
+        evidence is exposed as scan_zone_index/scan_bound_to, and unlike
+        the comment it is never rewritten by schema placement.
+        """
+        dev_trv = make_discovered_device("04:112233", "TRV")
+        dev_trv.zone_index = "01"
+        dev_trv.bound_to = "01:111111"
+
+        scan = make_mock_scan([dev_trv])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+        manager.metadata["04:112233"] = DeviceMetadata(
+            status=DiscoveryStatus.ACCEPTED
+        )
+
+        # Schema placement overrides the zone in the comment …
+        config_schema = {
+            "01:111111": {SZ_ZONES: {"05": {SZ_ACTUATORS: ["04:112233"]}}}
+        }
+        comments = manager.refresh_device_comments(
+            {}, config_schema=config_schema
+        )
+
+        # … but the metadata keeps the pure scan evidence
+        meta = manager.metadata["04:112233"]
+        assert meta.scan_zone_index == "01"
+        assert meta.scan_bound_to == "01:111111"
+        assert "zone 05" in comments["04:112233"]
+
+    def test_scan_evidence_sticky_when_scan_has_none(self) -> None:
+        """Null scan evidence never erases last-known values (issue 1496).
+
+        Right after a restart the scan engine may not have seen a binding
+        frame yet; the last-known evidence must survive.
+        """
+        dev_trv = make_discovered_device("04:112233", "TRV")
+        dev_trv.zone_index = None
+        dev_trv.bound_to = None
+
+        scan = make_mock_scan([dev_trv])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+        manager.metadata["04:112233"] = DeviceMetadata(
+            status=DiscoveryStatus.ACCEPTED,
+            scan_zone_index="01",
+            scan_bound_to="01:111111",
+        )
+
+        manager.refresh_device_comments({}, config_schema={})
+
+        meta = manager.metadata["04:112233"]
+        assert meta.scan_zone_index == "01"
+        assert meta.scan_bound_to == "01:111111"
+
+    def test_scan_evidence_updated_on_rebind(self) -> None:
+        """New non-null evidence overwrites the last-known value."""
+        dev_trv = make_discovered_device("04:112233", "TRV")
+        dev_trv.zone_index = "02"
+        dev_trv.bound_to = "01:222222"
+
+        scan = make_mock_scan([dev_trv])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+        manager.metadata["04:112233"] = DeviceMetadata(
+            status=DiscoveryStatus.ACCEPTED,
+            scan_zone_index="01",
+            scan_bound_to="01:111111",
+        )
+
+        manager.refresh_device_comments({}, config_schema={})
+
+        meta = manager.metadata["04:112233"]
+        assert meta.scan_zone_index == "02"
+        assert meta.scan_bound_to == "01:222222"
+
+    def test_scan_evidence_not_synced_for_discarded(self) -> None:
+        """Discarded/removed devices are skipped entirely (issue 1238)."""
+        dev_trv = make_discovered_device("04:112233", "TRV")
+        dev_trv.zone_index = "01"
+
+        scan = make_mock_scan([dev_trv])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+        manager.metadata["04:112233"] = DeviceMetadata(
+            status=DiscoveryStatus.DISCARDED
+        )
+
+        manager.refresh_device_comments({}, config_schema={})
+
+        assert manager.metadata["04:112233"].scan_zone_index is None
+
+    def test_scan_evidence_serialization_round_trip(self) -> None:
+        """scan_zone_index/scan_bound_to survive .storage persistence."""
+        meta = DeviceMetadata(scan_zone_index="01", scan_bound_to="01:111111")
+        d = meta.to_dict()
+        assert d["scan_zone_index"] == "01"
+        assert d["scan_bound_to"] == "01:111111"
+
+        restored = DeviceMetadata.from_dict(d)
+        assert restored.scan_zone_index == "01"
+        assert restored.scan_bound_to == "01:111111"
+
+        # Old persisted state without the keys loads clean
+        legacy = DeviceMetadata.from_dict({"status": "accepted"})
+        assert legacy.scan_zone_index is None
+        assert legacy.scan_bound_to is None
+
+    def test_scan_evidence_in_entry_serialization(self) -> None:
+        """The evidence reaches the scan-entry dict the panel consumes."""
+        dev_trv = make_discovered_device("04:112233", "TRV")
+        dev_trv.zone_index = "01"
+        dev_trv.bound_to = "01:111111"
+
+        scan = make_mock_scan([dev_trv])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+        manager.metadata["04:112233"] = DeviceMetadata(
+            status=DiscoveryStatus.ACCEPTED
+        )
+
+        manager.refresh_device_comments({}, config_schema={})
+        entries = manager.get_devices()
+        entry = next(e for e in entries if e.device.device_id == "04:112233")
+        d = entry.to_dict()
+
+        assert d["scan_zone_index"] == "01"
+        assert d["scan_bound_to"] == "01:111111"
+
     def test_sync_removed_from_schema_edge_cases(self) -> None:
         """Test sync_with_schema skips active HGI and removes foreign devices."""
         meta_hgi = DeviceMetadata(
