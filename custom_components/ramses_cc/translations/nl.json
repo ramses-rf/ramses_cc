@@ -106,6 +106,7 @@
                 "title": "Packet-log",
                 "description": "Optioneel packet-logbestand voor probleemoplossing en doorontwikkeling van de ramses_rf integratie.",
                 "data": {
+                    "enabled": "Packet-log inschakelen",
                     "packet_log_path": "Pad naar logmap",
                     "packet_log_prefix": "Voorvoegsel logbestand",
                     "packet_log_retention_days": "Aantal dagen dat logs bewaard worden",
@@ -114,6 +115,7 @@
                     "flush_level": "Leeg buffer bij foutniveau"
                 },
                 "data_description": {
+                    "enabled": "Schakel uit om packet-logging volledig uit te zetten (er wordt geen logbestand geschreven).",
                     "packet_log_path": "Pad naar de map waar logbestanden worden opgeslagen (bijv. /config/ramses_rf_logs/).",
                     "packet_log_prefix": "Voorvoegsel voor de bestandsnaam (bijv. 'packet_log' maakt 'packet_log.log').",
                     "packet_log_retention_days": "Aantal dagen om historische log-backups te bewaren voordat ze worden verwijderd.",
@@ -240,6 +242,7 @@
                 "title": "Berichten-logboek",
                 "description": "Optioneel berichten-logbestand voor oplossen van problemen en ontwikkeling van de integratie.",
                 "data": {
+                    "enabled": "Packet-log inschakelen",
                     "packet_log_path": "Pad naar logmap",
                     "packet_log_prefix": "Voorvoegsel logbestand",
                     "packet_log_retention_days": "Aantal dagen dat logs bewaard worden",
@@ -248,6 +251,7 @@
                     "flush_level": "Leeg buffer bij foutniveau"
                 },
                 "data_description": {
+                    "enabled": "Schakel uit om packet-logging volledig uit te zetten (er wordt geen logbestand geschreven).",
                     "packet_log_path": "Pad naar de map waar logbestanden worden opgeslagen (bijv. /config/ramses_rf_logs/).",
                     "packet_log_prefix": "Voorvoegsel voor de bestandsnaam (bijv. 'packet_log' maakt 'packet_log.log').",
                     "packet_log_retention_days": "Aantal dagen om historische log-backups te bewaren voordat ze worden verwijderd.",

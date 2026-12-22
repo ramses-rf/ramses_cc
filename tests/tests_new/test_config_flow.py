@@ -171,6 +171,7 @@ async def test_full_user_flow(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input={
+            "enabled": False,  # issue 1508: first-class disable round-trips
             "packet_log_prefix": "test_flight_recorder",
             "buffer_capacity": 50,
             "flush_interval": 2.5,
@@ -192,6 +193,7 @@ async def test_full_user_flow(hass: HomeAssistant) -> None:
     assert options[SZ_PACKET_LOG]["buffer_capacity"] == 50
     assert options[SZ_PACKET_LOG]["flush_interval"] == 2.5
     assert options[SZ_PACKET_LOG]["flush_level"] == 30  # Should cast to int
+    assert options[SZ_PACKET_LOG]["enabled"] is False
 
 
 async def test_flow_with_discovered_port(hass: HomeAssistant) -> None:

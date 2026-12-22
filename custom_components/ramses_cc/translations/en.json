@@ -106,6 +106,7 @@
                 "title": "Packet log",
                 "description": "Optional packet log to aid troubleshooting and help development.",
                 "data": {
+                    "enabled": "Enable packet log",
                     "packet_log_path": "Packet log folder path",
                     "packet_log_prefix": "Packet log file prefix",
                     "packet_log_retention_days": "Number of days to retain each log",
@@ -114,6 +115,7 @@
                     "flush_level": "Error trigger flush level"
                 },
                 "data_description": {
+                    "enabled": "Uncheck to disable packet logging entirely (no log file is written).",
                     "packet_log_path": "Path to the folder where logs will be stored (e.g., /config/ramses_rf_logs/).",
                     "packet_log_prefix": "Prefix for the log files (e.g., 'packet_log' creates 'packet_log.log').",
                     "packet_log_retention_days": "Number of days to keep historical log backups before deleting them.",
@@ -241,6 +243,7 @@
                 "title": "Packet log",
                 "description": "Optional packet log to aid troubleshooting and help development.",
                 "data": {
+                    "enabled": "Enable packet log",
                     "packet_log_path": "Packet log folder path",
                     "packet_log_prefix": "Packet log file prefix",
                     "packet_log_retention_days": "Number of days to retain each log",
@@ -249,6 +252,7 @@
                     "flush_level": "Error trigger flush level"
                 },
                 "data_description": {
+                    "enabled": "Uncheck to disable packet logging entirely (no log file is written).",
                     "packet_log_path": "Path to the folder where logs will be stored (e.g., /config/ramses_rf_logs/).",
                     "packet_log_prefix": "Prefix for the log files (e.g., 'packet_log' creates 'packet_log.log').",
                     "packet_log_retention_days": "Number of days to keep historical log backups before deleting them.",

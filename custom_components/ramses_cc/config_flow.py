@@ -48,6 +48,7 @@ from ramses_tx.schemas import (
     SCH_ENGINE_DICT,
     SCH_SERIAL_PORT_CONFIG,
     SZ_BUFFER_CAPACITY,
+    SZ_ENABLED,
     SZ_FLUSH_INTERVAL,
     SZ_LOG_ALL_MQTT,
     SZ_PACKET_LOG,
@@ -1795,6 +1796,13 @@ class BaseRamsesFlow:
         suggested_values = self.options.get(SZ_PACKET_LOG, {})
 
         data_schema = {
+            prob.Optional(
+                SZ_ENABLED,
+                default=True,
+                description={
+                    "suggested_value": suggested_values.get(SZ_ENABLED, True)
+                },
+            ): selector.BooleanSelector(),
             prob.Optional(
                 SZ_PACKET_LOG_PATH,
                 default=DEFAULT_PACKET_LOG_PATH,

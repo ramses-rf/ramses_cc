@@ -19,6 +19,7 @@ from ramses_tx.const import (
 )
 from ramses_tx.schemas import (
     SZ_BUFFER_CAPACITY as SZ_BUFFER_CAPACITY,
+    SZ_ENABLED as SZ_ENABLED,
     SZ_ENFORCE_KNOWN_LIST as SZ_ENFORCE_KNOWN_LIST,
     SZ_FLUSH_INTERVAL as SZ_FLUSH_INTERVAL,
     SZ_KNOWN_LIST as SZ_KNOWN_LIST,
