@@ -641,6 +641,22 @@ def add_to_include_lists(client: Any, device_id: str) -> None:
     ):
         include.append(device_id)
 
+    # Unblock the device at runtime (issue 1428).  ramses_rf's filter
+    # caches rejected ids in a shared ``_unwanted`` list that is checked
+    # FIRST — once rejected, a device stays refused forever, even after
+    # being added to the include lists.  Foreign-owned devices are also
+    # in ``_exclude`` (the block_list).  Accepting a device is an
+    # explicit statement that it belongs to the installation, so both
+    # must be cleared or the correction never takes effect without a
+    # reload.  These lists have no public mutators (ramses_rf PR 1236
+    # added them for the include list only); the mutation is defensive
+    # because the internals differ between ramses_rf versions.
+    for obj in (engine, dev_filter):
+        for attr in ("_unwanted", "_exclude"):
+            lst = getattr(obj, attr, None)
+            if isinstance(lst, list) and device_id in lst:
+                lst.remove(device_id)
+
 
 def remove_from_include_lists(client: Any, device_id: str) -> None:
     """Remove a device from the gateway's engine + device-filter lists.

@@ -3471,10 +3471,17 @@ async def test_accept_discovered_device_owner_written_as_owner(
     assert "_alias" not in dev_entry
 
 
-async def test_accept_discovered_device_owner_not_overwritten(
+async def test_accept_discovered_device_explicit_owner_overwrites(
     mock_coordinator: RamsesCoordinator,
 ) -> None:
-    """An existing user-authored _owner is never overwritten (issue 1485)."""
+    """An explicitly passed owner overwrites an existing one (issue 1428).
+
+    Write-once semantics would make correcting a mistaken owner
+    impossible — re-accepting with the right owner is the service-level
+    recovery path.  Accidental clobbering is not a realistic concern:
+    the review flow preselects the device's current owner in its
+    dropdown, and the service only submits deliberate values.
+    """
     handler = make_service_handler_with_discovery(mock_coordinator)
     schema_entry = {"04:056053": {SZ_TR_OWNER: "neighbour"}}
     entry = make_mock_discovery_entry("04:056053", schema_entry=schema_entry)
@@ -3486,6 +3493,28 @@ async def test_accept_discovered_device_owner_not_overwritten(
 
     call = MagicMock()
     call.data = {"device_id": "04:056053", "owner": "henk"}
+
+    await handler.async_accept_discovered_device(call)
+
+    schema = mock_coordinator.options.get(CONF_SCHEMA, {})
+    assert schema.get("04:056053", {}).get(SZ_TR_OWNER) == "henk"
+
+
+async def test_accept_discovered_device_no_owner_keeps_existing(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """An accept without an owner argument keeps the existing _owner."""
+    handler = make_service_handler_with_discovery(mock_coordinator)
+    schema_entry = {"04:056053": {SZ_TR_OWNER: "neighbour"}}
+    entry = make_mock_discovery_entry("04:056053", schema_entry=schema_entry)
+    mock_coordinator.discovery_manager.accept_device.return_value = entry
+
+    mock_coordinator.client = None
+
+    handler.async_discover_known_devices = AsyncMock()
+
+    call = MagicMock()
+    call.data = {"device_id": "04:056053"}
 
     await handler.async_accept_discovered_device(call)
 

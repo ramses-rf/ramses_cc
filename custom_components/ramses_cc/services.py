@@ -1826,11 +1826,15 @@ class RamsesServiceHandler:
         # acceptance keys off it: the review logic treats ownerless entries
         # as not-yours, the accept gate requires a truthy _owner, and the
         # clear-cache flow preserves foreign-owned entries keyed by _owner
-        # (issue 1485).  An existing _owner is never overwritten.
+        # (issue 1485).  An explicitly passed owner overwrites an existing
+        # one: both the service and the review flow only submit deliberate
+        # values (the dropdown preselects the current owner), and write-once
+        # semantics would make correcting a mistaken owner impossible —
+        # the recovery path of issue 1428.
         if owner:
             dev_entry = merged.get(device_id)
             if isinstance(dev_entry, dict):
-                dev_entry.setdefault(SZ_TR_OWNER, owner)
+                dev_entry[SZ_TR_OWNER] = owner
 
         # Update the coordinator's local copy so discover_known_devices sees it
         self._coordinator.options = current_options
