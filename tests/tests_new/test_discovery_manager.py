@@ -1534,6 +1534,73 @@ class TestAcceptDeviceWithSchemaEntry:
         assert "Likely CTL" in comment
         assert "10E0" in comment
 
+    def test_accept_device_ctl_comment_suppresses_inverted_binding(
+        self,
+    ) -> None:
+        """CTL comment must not render bound_to/zone_index (issue 1487).
+
+        For a controller the scan engine's bound_to/zone_index reflect the
+        zone actuator it controls, not a parent binding of its own — a CTL
+        is the top of the heat hierarchy.  Rendering them inverts the
+        relationship.
+        """
+        dev = make_discovered_device("01:145038", "CTL")
+        dev.bound_to = "04:120170"  # scan engine reports the zone actuator
+        dev.zone_index = "00"
+        scan = make_mock_scan([dev])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+
+        manager.accept_device("01:145038")
+
+        entry = manager.get_device("01:145038")
+        assert entry is not None
+        schema = entry.metadata.schema_entry
+        assert schema is not None
+        serialized = str(schema)
+        assert "Likely CTL" in serialized
+        assert "bound to" not in serialized
+        assert "belongs to" not in serialized
+        assert "zone 00" not in serialized
+
+    def test_accept_device_tcs_comment_suppresses_inverted_binding(
+        self,
+    ) -> None:
+        """A TCS (23:) is controller-class: same suppression (issue 1487)."""
+        dev = make_discovered_device("23:145038", "TCS")
+        dev.bound_to = "04:120170"
+        dev.zone_index = "00"
+        scan = make_mock_scan([dev])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+
+        manager.accept_device("23:145038")
+
+        entry = manager.get_device("23:145038")
+        assert entry is not None
+        schema = entry.metadata.schema_entry
+        assert schema is not None
+        serialized = str(schema)
+        assert "bound to" not in serialized
+        assert "zone 00" not in serialized
+
+    def test_accept_device_trv_comment_keeps_binding_info(self) -> None:
+        """Zone devices keep their genuine parent binding (issue 1487)."""
+        dev = make_discovered_device("04:056053", "TRV")
+        dev.bound_to = "01:145038"  # genuinely bound to the controller
+        dev.zone_index = "02"
+        scan = make_mock_scan([dev])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+
+        manager.accept_device("04:056053")
+
+        entry = manager.get_device("04:056053")
+        assert entry is not None
+        schema = entry.metadata.schema_entry
+        assert schema is not None
+        # TRVs are placed nested inside their zone — scan the whole entry
+        serialized = str(schema)
+        assert "bound to 01:145038" in serialized
+        assert "zone 02" in serialized
+
     def test_accept_device_co2_orphan_gets_device_comment(self) -> None:
         """Test that a CO2 in orphans_hvac gets a device_comments entry."""
         dev = make_discovered_device("37:126776", "CO2")

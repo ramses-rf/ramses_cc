@@ -2232,13 +2232,23 @@ class DiscoveryManager:
         # Binding info — use "belongs to" for HVAC (FAN parent) to
         # distinguish from hardware handshake "_bound" trait (1FC9 pairing).
         # "bound to" is kept for heat-domain TCS bindings (sensors/actuators).
-        if bound_to:
-            if bound_to.startswith("32:"):
-                parts.append(f"belongs to {bound_to}")
-            else:
-                parts.append(f"bound to {bound_to}")
-        if zone_index:
-            parts.append(f"zone {zone_index}")
+        # Suppressed for controllers (01:/23:): a CTL/TCS is the top of
+        # the heat hierarchy — it has no parent binding.  The scan engine's
+        # bound_to/zone_index for a controller reflect the zone actuator it
+        # controls, not a binding of its own, so rendering them inverts the
+        # relationship (issue 1487).
+        dev_id = getattr(dev, "device_id", None) if dev else None
+        is_controller = isinstance(dev_id, str) and dev_id.startswith(
+            _CTL_ID_PREFIXES
+        )
+        if not is_controller:
+            if bound_to:
+                if bound_to.startswith("32:"):
+                    parts.append(f"belongs to {bound_to}")
+                else:
+                    parts.append(f"bound to {bound_to}")
+            if zone_index:
+                parts.append(f"zone {zone_index}")
 
         # Domain ID (FC = appliance_control, FA = hotwater_valve,
         # F9 = heating_valve, issue 834/931).
