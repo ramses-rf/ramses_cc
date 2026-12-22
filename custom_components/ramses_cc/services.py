@@ -1600,6 +1600,37 @@ class RamsesServiceHandler:
         schema_entry = call.data.get("schema_entry")
         ctl_id = call.data.get("ctl_id")
 
+        # Validate a user-supplied schema_entry before it is merged: its
+        # top-level keys must be device ids or orphan-list keys.  A bare
+        # traits dict (e.g. {"_class": "FAN"} — missing the device-id key)
+        # would otherwise merge into the schema ROOT and corrupt it,
+        # breaking setup entirely (issue 1428).
+        if schema_entry is not None:
+            if not isinstance(schema_entry, dict) or not schema_entry:
+                raise ServiceValidationError(
+                    "schema_entry must be a mapping of device ids to their "
+                    'entries, e.g. {"04:123456": {"_class": "TRV"}}'
+                )
+            valid_keys = {SZ_ORPHANS_HEAT, SZ_ORPHANS_HVAC, "orphans"}
+            bad_keys = [
+                str(key)
+                for key in schema_entry
+                if not (
+                    isinstance(key, str)
+                    and (
+                        _DEVICE_ID_RE.match(key) is not None
+                        or key in valid_keys
+                    )
+                )
+            ]
+            if bad_keys:
+                raise ServiceValidationError(
+                    f"schema_entry has invalid top-level key(s): "
+                    f"{', '.join(bad_keys)}. Keys must be device ids "
+                    '(e.g. "04:123456") — did you forget the device-id '
+                    "key around the traits?"
+                )
+
         # Auto-detect CTL if not provided, so that OTB/BDR/DHW devices are
         # placed correctly (appliance_control, hotwater_valve, etc.) instead
         # of in orphans_heat.  The scan engine's bound_to — the controller
@@ -1649,6 +1680,27 @@ class RamsesServiceHandler:
             )
         except ValueError as err:
             raise ServiceValidationError(str(err)) from err
+
+        # Warn when the owner makes the device foreign: it will be
+        # excluded from the known_list (no device, no entities) and
+        # hidden from discovery — a deliberate multi-dwelling feature,
+        # but a silent dead end when the owner was meant as a display
+        # label (issue 1428).
+        if owner is not None and isinstance(config_schema, dict):
+            root_owner = config_schema.get(SZ_OWNER) or "me"
+            if owner != root_owner:
+                _LOGGER.warning(
+                    "Device %s accepted with owner %r, which differs from "
+                    "the installation owner %r. It will be treated as a "
+                    "foreign (neighbour's) device: no entities are created "
+                    "and it disappears from discovery review. If %r was "
+                    "meant as a display name, correct or remove the device's "
+                    "_owner in the schema and reload (issue 1428)",
+                    device_id,
+                    owner,
+                    root_owner,
+                    owner,
+                )
 
         # Merge the generated/provided schema entry into the coordinator's
         # local options and add the device to the runtime include
@@ -1807,11 +1859,15 @@ class RamsesServiceHandler:
         # acceptance keys off it: the review logic treats ownerless entries
         # as not-yours, the accept gate requires a truthy _owner, and the
         # clear-cache flow preserves foreign-owned entries keyed by _owner
-        # (issue 1485).  An existing _owner is never overwritten.
+        # (issue 1485).  An explicitly passed owner overwrites an existing
+        # one: both the service and the review flow only submit deliberate
+        # values (the dropdown preselects the current owner), and write-once
+        # semantics would make correcting a mistaken owner impossible —
+        # the recovery path of issue 1428.
         if owner:
             dev_entry = merged.get(device_id)
             if isinstance(dev_entry, dict):
-                dev_entry.setdefault(SZ_TR_OWNER, owner)
+                dev_entry[SZ_TR_OWNER] = owner
 
         # Update the coordinator's local copy so discover_known_devices sees it
         self._coordinator.options = current_options

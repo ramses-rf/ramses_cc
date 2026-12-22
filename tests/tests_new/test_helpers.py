@@ -308,6 +308,44 @@ def test_add_to_include_lists_directions() -> None:
     add_to_include_lists(SimpleNamespace(), "01:000003")
 
 
+def test_add_to_include_lists_clears_unwanted_and_exclude() -> None:
+    """Accepting a device unblocks it at runtime (issue 1428).
+
+    ramses_rf caches rejected ids in a shared _unwanted list that is
+    checked first, and foreign devices sit in _exclude — without
+    clearing both, an owner correction never takes effect at runtime.
+    """
+    engine = SimpleNamespace(
+        include_list=[],
+        _unwanted=["04:056053"],
+        _exclude=[],
+    )
+    dev_filter = SimpleNamespace(
+        include_list=[],
+        _unwanted=["04:056053"],
+        _exclude=["04:056053"],
+    )
+    client = SimpleNamespace(engine=engine, device_filter=dev_filter)
+
+    add_to_include_lists(client, "04:056053")
+
+    assert "04:056053" in engine.include_list
+    assert engine._unwanted == []
+    assert dev_filter._unwanted == []
+    assert dev_filter._exclude == []
+
+    # unrelated entries are preserved
+    engine2 = SimpleNamespace(
+        include_list=[],
+        _unwanted=["04:999999"],
+        _exclude=["04:888888"],
+    )
+    client2 = SimpleNamespace(engine=engine2, device_filter=None)
+    add_to_include_lists(client2, "04:056053")
+    assert engine2._unwanted == ["04:999999"]
+    assert engine2._exclude == ["04:888888"]
+
+
 def test_remove_from_include_lists_directions() -> None:
     """remove_from_include_lists prefers mutators, falls back to lists."""
 

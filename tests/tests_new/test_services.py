@@ -30,6 +30,7 @@ from custom_components.ramses_cc.const import (
     DOMAIN,
     SZ_CLIENT_STATE,
     SZ_DEVICE_COMMENTS,
+    SZ_OWNER,
     SZ_PACKETS,
     SZ_SCHEMA,
     SZ_TR_BOUND,
@@ -3470,10 +3471,17 @@ async def test_accept_discovered_device_owner_written_as_owner(
     assert "_alias" not in dev_entry
 
 
-async def test_accept_discovered_device_owner_not_overwritten(
+async def test_accept_discovered_device_explicit_owner_overwrites(
     mock_coordinator: RamsesCoordinator,
 ) -> None:
-    """An existing user-authored _owner is never overwritten (issue 1485)."""
+    """An explicitly passed owner overwrites an existing one (issue 1428).
+
+    Write-once semantics would make correcting a mistaken owner
+    impossible — re-accepting with the right owner is the service-level
+    recovery path.  Accidental clobbering is not a realistic concern:
+    the review flow preselects the device's current owner in its
+    dropdown, and the service only submits deliberate values.
+    """
     handler = make_service_handler_with_discovery(mock_coordinator)
     schema_entry = {"04:056053": {SZ_TR_OWNER: "neighbour"}}
     entry = make_mock_discovery_entry("04:056053", schema_entry=schema_entry)
@@ -3489,7 +3497,113 @@ async def test_accept_discovered_device_owner_not_overwritten(
     await handler.async_accept_discovered_device(call)
 
     schema = mock_coordinator.options.get(CONF_SCHEMA, {})
+    assert schema.get("04:056053", {}).get(SZ_TR_OWNER) == "henk"
+
+
+async def test_accept_discovered_device_no_owner_keeps_existing(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """An accept without an owner argument keeps the existing _owner."""
+    handler = make_service_handler_with_discovery(mock_coordinator)
+    schema_entry = {"04:056053": {SZ_TR_OWNER: "neighbour"}}
+    entry = make_mock_discovery_entry("04:056053", schema_entry=schema_entry)
+    mock_coordinator.discovery_manager.accept_device.return_value = entry
+
+    mock_coordinator.client = None
+
+    handler.async_discover_known_devices = AsyncMock()
+
+    call = MagicMock()
+    call.data = {"device_id": "04:056053"}
+
+    await handler.async_accept_discovered_device(call)
+
+    schema = mock_coordinator.options.get(CONF_SCHEMA, {})
     assert schema.get("04:056053", {}).get(SZ_TR_OWNER) == "neighbour"
+
+
+async def test_accept_discovered_device_rejects_unkeyed_schema_entry(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """A bare traits dict as schema_entry is rejected before merging.
+
+    Without the device-id key the fragment would merge into the schema
+    ROOT and corrupt it, breaking setup entirely (issue 1428).
+    """
+    handler = make_service_handler_with_discovery(mock_coordinator)
+
+    call = MagicMock()
+    call.data = {
+        "device_id": "04:056053",
+        "schema_entry": {"_class": "FAN"},
+    }
+
+    with pytest.raises(ServiceValidationError, match="invalid top-level"):
+        await handler.async_accept_discovered_device(call)
+
+    # The device must not be accepted when validation fails
+    mock_coordinator.discovery_manager.accept_device.assert_not_called()
+
+
+async def test_accept_discovered_device_rejects_non_dict_schema_entry(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """A non-dict or empty schema_entry is rejected outright."""
+    handler = make_service_handler_with_discovery(mock_coordinator)
+
+    for bad in ({"_class": "FAN"}, {}, "not-a-dict"):
+        call = MagicMock()
+        call.data = {"device_id": "04:056053", "schema_entry": bad}
+
+        with pytest.raises(ServiceValidationError):
+            await handler.async_accept_discovered_device(call)
+
+    mock_coordinator.discovery_manager.accept_device.assert_not_called()
+
+
+async def test_accept_discovered_device_warns_on_foreign_owner(
+    mock_coordinator: RamsesCoordinator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Accepting with a non-root owner warns about foreign treatment.
+
+    Foreign devices get no entities and disappear from review — a
+    deliberate multi-dwelling feature, but a silent dead end when the
+    owner was meant as a display label (issue 1428).
+    """
+    handler = make_service_handler_with_discovery(mock_coordinator)
+    mock_coordinator.options[CONF_SCHEMA] = {SZ_OWNER: "me"}
+    entry = make_mock_discovery_entry("30:080127", schema_entry=None)
+    mock_coordinator.discovery_manager.accept_device.return_value = entry
+
+    call = MagicMock()
+    call.data = {"device_id": "30:080127", "owner": "Nuaire PIV"}
+
+    with caplog.at_level(logging.WARNING):
+        await handler.async_accept_discovered_device(call)
+
+    assert "foreign" in caplog.text
+    assert "Nuaire PIV" in caplog.text
+    assert "30:080127" in caplog.text
+
+
+async def test_accept_discovered_device_no_warning_on_root_owner(
+    mock_coordinator: RamsesCoordinator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """No foreign warning when the owner matches the root owner."""
+    handler = make_service_handler_with_discovery(mock_coordinator)
+    mock_coordinator.options[CONF_SCHEMA] = {SZ_OWNER: "me"}
+    entry = make_mock_discovery_entry("30:080127", schema_entry=None)
+    mock_coordinator.discovery_manager.accept_device.return_value = entry
+
+    call = MagicMock()
+    call.data = {"device_id": "30:080127", "owner": "me"}
+
+    with caplog.at_level(logging.WARNING):
+        await handler.async_accept_discovered_device(call)
+
+    assert "foreign" not in caplog.text
 
 
 async def test_accept_discovered_device_no_schema_entry(
