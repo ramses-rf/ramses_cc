@@ -7,7 +7,7 @@
     aiohasupervisor       >= 0.11.0                # required by config_flow > homeassistant.components.usb/.mqtt
     aiousbwatcher         >= 1.1.2                 # as per: manifest.json latest: 1.1.2
     pyserial-asyncio-fast >= 0.16                  # as per: manifest.json latest: 0.16
-    ramses-rf             == 0.61.6                # as per: manifest.json
+    ramses-rf             == 0.61.7                # as per: manifest.json
     serialx               >= 1.15.1                # required by config_flow > homeassistant.components.usb, see issue #623
 
 # libraries required for development (lint/type/test)...
@@ -18,7 +18,7 @@
     ruff >= 0.17.8                                 # See also: pre-commit-config.yaml
 
 # used for development (typing)
-    mypy >= 2.5.0
+    mypy == 2.5.0
     types-PyYAML >= 6.0.12.20261217
     probatio >= 0.13.0
 
