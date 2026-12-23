@@ -5294,6 +5294,48 @@ async def test_remove_device_child_in_child_device_store(
     assert child_entry.id != parent_entry.id
 
 
+async def test_remove_device_parent_with_children_does_not_raise(
+    mock_coordinator: RamsesCoordinator,
+    hass: HomeAssistant,
+) -> None:
+    """Removing a parent cascades to its child-store children in HA.
+
+    HA core removes child devices together with their parent, so the
+    pre-computed entry list of remove_registry_entry_and_children holds
+    children that are already gone when their turn comes — removal must
+    not raise KeyError (sim recipe R04, HTTP 500 regression).
+    """
+    dev_reg = dr.async_get(hass)
+    entry_id = mock_coordinator.entry.entry_id
+    parent_entry = dev_reg.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, "01:216136")},
+    )
+    if not hasattr(dev_reg, "async_get_or_create_child"):
+        pytest.skip("HA without the child-device store")
+    dev_reg.async_get_or_create_child(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, "01:216136_03")},
+        parent_device_id=parent_entry.id,
+    )
+
+    handler = RamsesServiceHandler(mock_coordinator)
+    mock_coordinator.options[CONF_SCHEMA] = {
+        SZ_MAIN_TCS: "01:216136",
+        "01:216136": {SZ_ZONES: {"03": {}}},
+    }
+
+    call = MagicMock()
+    call.data = {"device_id": "01:216136"}
+
+    with patch.object(
+        mock_coordinator.hass.config_entries, "async_update_entry"
+    ):
+        await handler.async_remove_device(call)
+
+    assert dev_reg.async_get(parent_entry.id) is None
+
+
 async def test_remove_device_orphan_child_in_child_device_store(
     mock_coordinator: RamsesCoordinator,
     hass: HomeAssistant,
