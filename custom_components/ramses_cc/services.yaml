@@ -296,6 +296,14 @@ set_system_mode:
 get_zone_schedule:
   # Get the Weekly schedule of a Zone
 
+  fields:
+    force_io:
+      # Read every schedule fragment from the controller, bypassing the cache.
+      example: true
+      required: false
+      selector:
+        boolean:
+
   target:
     entity:
       - integration: ramses_cc
@@ -423,6 +431,14 @@ set_zone_schedule:
 
 get_dhw_schedule:
   # Get the Weekly schedule of a DHW
+
+  fields:
+    force_io:
+      # Read every schedule fragment from the controller, bypassing the cache.
+      example: true
+      required: false
+      selector:
+        boolean:
 
   target:
     entity:

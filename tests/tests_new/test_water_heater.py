@@ -365,7 +365,13 @@ async def test_schedule_management(
 ) -> None:
     # Test Get
     res = await water_heater.async_get_dhw_schedule()
-    mock_device.get_schedule.assert_awaited_once()
+    mock_device.get_schedule.assert_awaited_once_with(force_io=False)
+    assert isinstance(res, dict)
+    assert "schedule" in res
+
+    mock_device.get_schedule.reset_mock()
+    res = await water_heater.async_get_dhw_schedule(force_io=True)
+    mock_device.get_schedule.assert_awaited_once_with(force_io=True)
     assert isinstance(res, dict)
     assert "schedule" in res
 

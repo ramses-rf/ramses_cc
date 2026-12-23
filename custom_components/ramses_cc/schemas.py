@@ -71,6 +71,7 @@ from .const import (
     ATTR_DEVICE_ID,
     ATTR_DIFFERENTIAL,
     ATTR_DURATION,
+    ATTR_FORCE_IO,
     ATTR_INDOOR_HUMIDITY,
     ATTR_LOCAL_OVERRIDE,
     ATTR_MAX_TEMP,
@@ -3948,6 +3949,13 @@ SCH_SET_ZONE_MODE_EXTRA = (
     )
 )
 
+SVC_GET_ZONE_SCHEDULE: Final = "get_zone_schedule"
+SCH_GET_ZONE_SCHEDULE = make_entity_service_schema(
+    {
+        vol.Optional(ATTR_FORCE_IO, default=False): cv.boolean,
+    }
+)
+
 SVC_SET_ZONE_SCHEDULE: Final = "set_zone_schedule"
 SCH_SET_ZONE_SCHEDULE = make_entity_service_schema(
     {
@@ -4021,7 +4029,6 @@ SCH_SET_POLLING_INTERVAL = vol.Schema(
 
 # services without their own schema
 SVC_FAKE_ZONE_TEMP: Final = "fake_zone_temp"
-SVC_GET_ZONE_SCHEDULE: Final = "get_zone_schedule"
 SVC_RESET_SYSTEM_MODE: Final = "reset_system_mode"
 SVC_RESET_ZONE_CONFIG: Final = "reset_zone_config"
 SVC_RESET_ZONE_MODE: Final = "reset_zone_mode"
@@ -4034,7 +4041,7 @@ SVCS_RAMSES_CLIMATE = {
     SVC_RESET_SYSTEM_MODE: SCH_NO_ENTITY_SVC_PARAMS,
     SVC_RESET_ZONE_CONFIG: SCH_NO_ENTITY_SVC_PARAMS,
     SVC_RESET_ZONE_MODE: SCH_NO_ENTITY_SVC_PARAMS,
-    SVC_GET_ZONE_SCHEDULE: SCH_NO_ENTITY_SVC_PARAMS,
+    SVC_GET_ZONE_SCHEDULE: SCH_GET_ZONE_SCHEDULE,
     SVC_SET_ZONE_SCHEDULE: SCH_SET_ZONE_SCHEDULE,
     SVC_GET_SYSTEM_FAULTS: SCH_GET_SYSTEM_FAULTS,
 }
@@ -4132,6 +4139,13 @@ SCH_SET_DHW_PARAMS = make_entity_service_schema(
     }
 )
 
+SVC_GET_DHW_SCHEDULE: Final = "get_dhw_schedule"
+SCH_GET_DHW_SCHEDULE = make_entity_service_schema(
+    {
+        vol.Optional(ATTR_FORCE_IO, default=False): cv.boolean,
+    }
+)
+
 SVC_SET_DHW_SCHEDULE: Final = "set_dhw_schedule"
 SCH_SET_DHW_SCHEDULE = make_entity_service_schema(
     {
@@ -4140,7 +4154,6 @@ SCH_SET_DHW_SCHEDULE = make_entity_service_schema(
 )
 
 SVC_FAKE_DHW_TEMP: Final = "fake_dhw_temp"
-SVC_GET_DHW_SCHEDULE: Final = "get_dhw_schedule"
 SVC_RESET_DHW_MODE: Final = "reset_dhw_mode"
 SVC_RESET_DHW_PARAMS: Final = "reset_dhw_params"
 SVC_SET_DHW_BOOST: Final = "set_dhw_boost"
@@ -4152,7 +4165,7 @@ SVCS_RAMSES_WATER_HEATER = {
     SVC_SET_DHW_BOOST: SCH_NO_ENTITY_SVC_PARAMS,
     SVC_SET_DHW_MODE: SCH_SET_DHW_MODE,
     SVC_SET_DHW_PARAMS: SCH_SET_DHW_PARAMS,
-    SVC_GET_DHW_SCHEDULE: SCH_NO_ENTITY_SVC_PARAMS,
+    SVC_GET_DHW_SCHEDULE: SCH_GET_DHW_SCHEDULE,
     SVC_SET_DHW_SCHEDULE: SCH_SET_DHW_SCHEDULE,
 }
 

@@ -612,7 +612,13 @@
         },
         "get_zone_schedule": {
             "name": "Get the Weekly schedule of a Zone",
-            "description": "Obtains the zone's latest weekly schedule from the controller and updates the entity's state attributes with that data. The schedule will be available at: '{{' state_attr('climate.main_room', 'schedule') '}}'. Note: only evohome-compatible zones have schedules and not all of this integration's climate entities are such zones (will raise a TypeError)."
+            "description": "Obtains the zone's latest weekly schedule from the controller and updates the entity's state attributes with that data. The schedule will be available at: '{{' state_attr('climate.main_room', 'schedule') '}}'. Note: only evohome-compatible zones have schedules and not all of this integration's climate entities are such zones (will raise a TypeError).",
+            "fields": {
+                "force_io": {
+                    "name": "Force fresh read",
+                    "description": "Read every schedule fragment from the controller instead of using cached data."
+                }
+            }
         },
         "put_zone_temp": {
             "name": "Fake the Sensor temperature of a Zone",
@@ -674,7 +680,13 @@
         },
         "get_dhw_schedule": {
             "name": "Get the Weekly schedule of a DHW",
-            "description": "Obtains the DHW's latest weekly schedule from the controller and updates the entity's state attributes with that data. The schedule will be available at: '{{' state_attr('water_heater.stored_hw', 'schedule') '}}'"
+            "description": "Obtains the DHW's latest weekly schedule from the controller and updates the entity's state attributes with that data. The schedule will be available at: '{{' state_attr('water_heater.stored_hw', 'schedule') '}}'",
+            "fields": {
+                "force_io": {
+                    "name": "Force fresh read",
+                    "description": "Read every schedule fragment from the controller instead of using cached data."
+                }
+            }
         },
         "reset_dhw_mode": {
             "name": "Reset the Mode of a DHW",

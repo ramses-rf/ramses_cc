@@ -610,7 +610,13 @@
         },
         "get_zone_schedule": {
             "name": "Haal weekschema van een Zone op",
-            "description": "Leest het laatste weekschema van een zone uit de Controller en werkt met die data de device-status bij. Het weekschema is op te vragen als: '{{' state_attr('climate.main_room', 'schedule') '}}'. Noot: alleen evohome-compatibele zones hebben een weekschema en in Ramses RF hebben niet alle klimaat-entiteiten zulke zones (er volgt een `TypeError`)."
+            "description": "Leest het laatste weekschema van een zone uit de Controller en werkt met die data de device-status bij. Het weekschema is op te vragen als: '{{' state_attr('climate.main_room', 'schedule') '}}'. Noot: alleen evohome-compatibele zones hebben een weekschema en in Ramses RF hebben niet alle klimaat-entiteiten zulke zones (er volgt een `TypeError`).",
+            "fields": {
+                "force_io": {
+                    "name": "Forceer actuele uitlezing",
+                    "description": "Lees alle schemafragmenten opnieuw van de controller in plaats van de cache te gebruiken."
+                }
+            }
         },
         "put_zone_temp": {
             "name": "Imiteer sensortemperatuur van een Zone",
@@ -672,7 +678,13 @@
         },
         "get_dhw_schedule": {
             "name": "Haal weekschema warmtapwater op",
-            "description": "Haalt het laatste weekschema van een warmtapwaterapparaat op en werkt met die data de device-status bij. Het weekschema is op te vragen als: '{{' state_attr('water_heater.stored_hw', 'schedule') '}}'"
+            "description": "Haalt het laatste weekschema van een warmtapwaterapparaat op en werkt met die data de device-status bij. Het weekschema is op te vragen als: '{{' state_attr('water_heater.stored_hw', 'schedule') '}}'",
+            "fields": {
+                "force_io": {
+                    "name": "Forceer actuele uitlezing",
+                    "description": "Lees alle schemafragmenten opnieuw van de controller in plaats van de cache te gebruiken."
+                }
+            }
         },
         "reset_dhw_mode": {
             "name": "Reset Modus Warmtapwater",
