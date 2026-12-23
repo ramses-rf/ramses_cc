@@ -2266,6 +2266,11 @@ class RamsesServiceHandler:
                 )
                 for domain, ident in dev_entry.identifiers
             ):
+                # The entry can be gone already: removing a parent in
+                # this same loop cascades to its children, so a child
+                # seen in the (pre-computed) list may be removed twice.
+                if dev_reg.async_get(dev_entry.id) is None:
+                    continue
                 dev_reg.async_remove_device(dev_entry.id)
                 removed.extend(
                     str(ident)
