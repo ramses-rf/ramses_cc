@@ -1881,7 +1881,9 @@ class RamsesCoordinator(DataUpdateCoordinator):
         This callback runs FIRST in the unload chain (LIFO order), before
         _async_save_on_unload.  It must therefore check entry.options
         itself to detect schema changes — it cannot rely on the flags
-        that _async_save_on_unload sets later.
+        that _async_save_on_unload sets later.  For the same reason it
+        turns off the topology sync itself: the learned topology is from
+        before the change that caused the reload, and would undo it.
 
         Three cases:
         - Schema is empty (full wipe): skip discovery save entirely so
@@ -1945,6 +1947,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
                     filtered_count,
                 )
 
+            self.skip_topology_sync = True
             try:
                 await self.async_save_client_state()
             finally:

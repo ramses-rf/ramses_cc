@@ -1648,6 +1648,52 @@ def test_sync_cross_tcs_zone_actuator_move() -> None:
     assert "04:056053" in result["01:222222"][SZ_ZONES]["03"]["actuators"]
 
 
+@pytest.mark.parametrize("already_double", [False, True])
+def test_sync_comment_moves_actuator_to_other_tcs(
+    already_double: bool,
+) -> None:
+    """A device heard on CTL-B leaves the zone of CTL-A.
+
+    Both zones have the same index.  ramses_rf still has the device in
+    CTL-A: it cannot change the parent of a device while running.
+    """
+    config: dict[str, Any] = {
+        SZ_MAIN_TCS: "01:111111",
+        "01:111111": {
+            SZ_ZONES: {
+                "00": {"actuators": ["04:034720", "04:056053"]},
+                "01": {"actuators": ["04:034721"]},
+            },
+        },
+        "01:222222": {
+            SZ_ZONES: {
+                "00": {"actuators": ["04:056053"] if already_double else []},
+            },
+        },
+        SZ_DEVICE_COMMENTS: {
+            "04:056053": "Likely TRV. bound to 01:222222. zone 00.",
+        },
+    }
+    learned: dict[str, Any] = {
+        "01:111111": {
+            SZ_ZONES: {"00": {"actuators": ["04:034720", "04:056053"]}},
+        },
+        "01:222222": {SZ_ZONES: {"00": {}}},
+    }
+    result = sync_learned_topology(config, learned)
+    assert result is not None
+    actuators = {
+        (tcs_id, zone_index): zone.get("actuators")
+        for tcs_id in ("01:111111", "01:222222")
+        for zone_index, zone in result[tcs_id][SZ_ZONES].items()
+    }
+    assert actuators == {
+        ("01:111111", "00"): ["04:034720"],
+        ("01:111111", "01"): ["04:034721"],
+        ("01:222222", "00"): ["04:056053"],
+    }
+
+
 def test_sync_cross_tcs_zone_to_dhw_move() -> None:
     """Sensor moves from CTL-A zone to CTL-B DHW — stale zone entry
     in CTL-A cleared."""
