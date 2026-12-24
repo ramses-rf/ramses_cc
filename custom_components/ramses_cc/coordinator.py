@@ -144,6 +144,7 @@ from .const import (
 from .discovery import DiscoveryManager
 from .fan_handler import RamsesFanHandler
 from .helpers import (
+    add_to_include_lists,
     clear_async_attr_cache,
     device_entries_for_config_entry,
     device_parent_fan,
@@ -345,9 +346,8 @@ class _MqttHgiDiscoveryCallback:
     ``ramses_tx.transport.callbacks``.
 
     - ``on_unknown_hgi``: an *unknown* HGI observed on the wildcard
-      topic is logged and flagged for review by the discovery
-      manager; it does **not** create a ``PoolChild`` or become
-      routable until the user accepts it and the config entry reloads.
+      topic is flagged for review by the discovery manager, and joins
+      the running pool: receive-only until the user accepts it.
     - ``on_mqtt_capable``: a *configured* HGI observed online via LWT
       has its ``_comment`` updated to include ``mqtt`` in its
       supported transports (e.g. ``"Supports: usb, mqtt"``).  The HGI
@@ -368,9 +368,8 @@ class _MqttHgiDiscoveryCallback:
         Inserts the HGI into the schema as a discovery candidate
         (``_class: HGI``, no ``_owner``) so the discovery manager's
         periodic checkpoint can prompt the user to accept or reject
-        it.  The HGI does **not** become a pool member or routable
-        until the user accepts it (sets ``_owner``) and the config
-        entry reloads.
+        it.  Its packets are received from now on; it cannot send
+        until the user accepts it (sets ``_owner``).
         """
         hgi_str = str(hgi_id)
         if hgi_str == DEFAULT_HGI_ID:
@@ -399,7 +398,7 @@ class _MqttHgiDiscoveryCallback:
         if hgi_str not in schema:
             _LOGGER.info(
                 "MqttPoolBridge: unknown HGI %s observed on topic %s "
-                "(adding as discovery candidate, not added to pool)",
+                "(adding as discovery candidate)",
                 hgi_str,
                 topic,
             )
@@ -419,6 +418,7 @@ class _MqttHgiDiscoveryCallback:
                 "discovery candidate (no _owner)",
                 hgi_str,
             )
+            self._add_to_running_pool(hgi_str, accepted=is_primary)
         elif (
             is_primary
             and isinstance(schema[hgi_str], dict)
@@ -447,6 +447,30 @@ class _MqttHgiDiscoveryCallback:
             # "mqtt" if not already present (the HGI may have been
             # added by the serial probe with only "usb" in _comment).
             self._mark_hgi_mqtt_capable(hgi_str)
+
+    def _add_to_running_pool(self, hgi_id: str, *, accepted: bool) -> None:
+        """Receive from a newly found HGI without waiting for a reload.
+
+        A reload makes every HGI of the schema a pool member.  Without
+        this, the packets of one found since then are dropped, so a
+        first setup sees no devices until something reloads the entry.
+
+        :param hgi_id: The HGI, already added to the schema.
+        :param accepted: Whether it may also send.
+        """
+        bridge = self._coordinator.mqtt_bridge
+        client = self._coordinator.client
+        if (
+            not isinstance(bridge, RamsesMqttPoolBridge)
+            or client is None
+            or hgi_id not in self._coordinator.extract_pool_hgis_from_schema()
+        ):
+            return
+        # ramses_rf derives its filters from the schema only when the
+        # client is created: allow the HGI before its packets come in.
+        add_to_include_lists(client, hgi_id)
+        client.config.known_list.setdefault(hgi_id, {"class": DevType.HGI})
+        bridge.add_hgi(hgi_id, accepted=accepted)
 
     def on_mqtt_capable(
         self,
