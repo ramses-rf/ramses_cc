@@ -3415,6 +3415,17 @@ class RamsesCoordinator(DataUpdateCoordinator):
 
         gateway_kwargs["schema"] = stripped
 
+        # The ramses_rf default database_path is relative ("ramses.db"), so
+        # the SQLite snapshot file only lands in the config directory when
+        # the runtime happens to start HA with the config dir as CWD — an
+        # accident of the container image, not a contract.  Where the CWD is
+        # not writable the file can never be created and every snapshot
+        # errors (ramses_rf issue 1435).  Pin it inside the config dir,
+        # unless the user configured a path (or None) themselves.
+        gateway_kwargs.setdefault(
+            "database_path", self.hass.config.path("ramses.db")
+        )
+
         gateway_timeout = self.options.get(CONF_GATEWAY_TIMEOUT)
         if gateway_timeout is not None:
             gateway_kwargs["gateway_timeout"] = gateway_timeout
