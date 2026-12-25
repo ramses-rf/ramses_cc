@@ -2727,8 +2727,8 @@ def sync_learned_topology(
     # (step 0a) — those are already handled by step 1b.
     #
     # IMPORTANT: Before adding a device to its comment zone, remove it from
-    # any other zone in the same TCS. Otherwise a device that moved zones
-    # ends up duplicated in both zones, causing "can't change parent" error.
+    # any other zone, of any TCS. Otherwise a device that moved zones ends
+    # up duplicated in both zones, causing "can't change parent" error.
     if comment_device_zones:
         for device_id, (tcs_id, zone_index) in comment_device_zones.items():
             # Skip DHW sensors (07:) — they belong in stored_hotwater.sensor,
@@ -2792,11 +2792,16 @@ def sync_learned_topology(
                 # first would leave it unplaced.
                 continue
 
-            # Remove device from any other zone in this TCS before placing it
-            for other_index, other_zone in zones.items():
-                if other_index == zone_index or not isinstance(
-                    other_zone, dict
-                ):
+            # Remove device from any other zone, of any TCS, before placing it
+            all_zones = [
+                other_zone
+                for other_tcs in new_schema.values()
+                if isinstance(other_tcs, dict)
+                and isinstance(other_tcs.get(SZ_ZONES), dict)
+                for other_zone in other_tcs[SZ_ZONES].values()
+            ]
+            for other_zone in all_zones:
+                if other_zone is zone or not isinstance(other_zone, dict):
                     continue
                 # Remove from actuators
                 other_acts = other_zone.get("actuators")

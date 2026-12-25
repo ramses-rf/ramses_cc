@@ -2871,6 +2871,81 @@ def test_set_accepted_hgis_updates_gate(hass: HomeAssistant) -> None:
     assert bridge._is_accepted(TEST_HGI_2)
 
 
+@pytest.mark.parametrize("accepted", [True, False])
+async def test_add_hgi_decides_only_for_the_new_hgi(
+    hass: HomeAssistant,
+    mock_mqtt_pool: dict[str, Any],
+    mock_protocol: MagicMock,
+    accepted: bool,
+) -> None:
+    """An HGI added as receive-only stays so, the others keep sending."""
+    bridge = RamsesMqttPoolBridge(
+        hass, TEST_TOPIC_PREFIX, [TEST_HGI_1], wait_online_timeout=0.01
+    )
+    await bridge.async_transport_factory(mock_protocol)
+    assert bridge._pool is not None
+    mock_protocol.packet_received = MagicMock()
+
+    bridge.add_hgi(TEST_HGI_2, accepted=accepted)
+    for hgi_id in (TEST_HGI_1, TEST_HGI_2):
+        bridge._handle_status_message(
+            MagicMock(topic=f"{TEST_TOPIC_PREFIX}/{hgi_id}", payload=b"online")
+        )
+        # The pool checks who may send again with every packet.
+        bridge._handle_rx_message(
+            MagicMock(
+                topic=f"{TEST_TOPIC_PREFIX}/{hgi_id}/rx",
+                payload=json.dumps(
+                    {
+                        "msg": "045  I --- 01:145038 --:------ 01:145038 "
+                        "1F09 003 FF04B5"
+                    }
+                ).encode(),
+            )
+        )
+
+    old, new = bridge._pool._children
+    assert old.pkts_received == new.pkts_received == 1
+    assert old.is_sendable
+    assert new.is_sendable is accepted
+
+
+async def test_transport_factory_does_not_wait_without_hgi(
+    hass: HomeAssistant,
+    mock_mqtt_pool: dict[str, Any],
+    mock_protocol: MagicMock,
+) -> None:
+    """Without a known HGI (first setup) the start does not wait for one."""
+    bridge = RamsesMqttPoolBridge(
+        hass, TEST_TOPIC_PREFIX, [], wait_online_timeout=60
+    )
+
+    async with asyncio.timeout(5):
+        await bridge.async_transport_factory(mock_protocol)
+
+    mock_protocol.connection_made.assert_called_once()
+
+
+async def test_transport_factory_waits_for_known_hgi(
+    hass: HomeAssistant,
+    mock_mqtt_pool: dict[str, Any],
+    mock_protocol: MagicMock,
+) -> None:
+    """With a known HGI the start still waits for it to come online."""
+    from ramses_tx.transport.pooled import PooledTransport
+
+    bridge = RamsesMqttPoolBridge(
+        hass, TEST_TOPIC_PREFIX, [TEST_HGI_1], wait_online_timeout=60
+    )
+
+    with patch.object(
+        PooledTransport, "_wait_for_any_connection", AsyncMock()
+    ) as wait:
+        await bridge.async_transport_factory(mock_protocol)
+
+    wait.assert_awaited_once_with(timeout=60)
+
+
 async def test_add_hgi_appends_callback_child(
     hass: HomeAssistant,
     mock_mqtt_pool: dict[str, Any],

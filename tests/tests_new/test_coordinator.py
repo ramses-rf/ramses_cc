@@ -4,6 +4,7 @@
 """
 
 import asyncio
+import json
 import logging
 import sys
 from collections.abc import AsyncGenerator
@@ -8151,6 +8152,134 @@ async def test_mqtt_hgi_discovery_respects_removed_primary(
 
     schema = mock_coordinator.entry.options.get(CONF_SCHEMA, {})
     assert SZ_TR_OWNER not in schema["18:001234"]
+
+
+async def _find_hgi_while_running(
+    hass: HomeAssistant,
+    coordinator: RamsesCoordinator,
+    options: dict[str, Any],
+) -> Any:
+    """Run a real pool without an HGI, let one appear, return the pool."""
+    from custom_components.ramses_cc.mqtt_pool_bridge import (
+        RamsesMqttPoolBridge,
+    )
+
+    def _update_entry(entry: Any, **kwargs: Any) -> None:
+        if "options" in kwargs:
+            entry.options = kwargs["options"]
+
+    update_entry = coordinator.hass.config_entries.async_update_entry
+    cast(Any, update_entry).side_effect = _update_entry
+    coordinator.options = options
+    cast(Any, coordinator.entry).options = dict(options)
+    cast(Any, coordinator.client).config.known_list = {}
+
+    bridge = RamsesMqttPoolBridge(
+        hass,
+        "RAMSES/GATEWAY",
+        [],
+        discovery_callback=_MqttHgiDiscoveryCallback(coordinator),
+        wait_online_timeout=0.01,
+        accepted_hgi_ids=coordinator._get_accepted_hgi_ids(),
+    )
+    coordinator.mqtt_bridge = bridge
+    with patch(
+        "custom_components.ramses_cc.mqtt_pool_bridge.mqtt"
+    ) as mock_mqtt:
+        mock_mqtt.async_wait_for_mqtt_client = AsyncMock()
+        mock_mqtt.async_subscribe = AsyncMock(return_value=MagicMock())
+        mock_mqtt.async_publish = AsyncMock()
+        pool = await bridge.async_transport_factory(MagicMock())
+        bridge._handle_status_message(
+            MagicMock(topic="RAMSES/GATEWAY/18:999999", payload=b"online")
+        )
+        bridge._handle_rx_message(
+            MagicMock(
+                topic="RAMSES/GATEWAY/18:999999/rx",
+                payload=json.dumps(
+                    {
+                        "msg": "045  I --- 01:145038 --:------ 01:145038 "
+                        "1F09 003 FF04B5"
+                    }
+                ).encode(),
+            )
+        )
+        await hass.async_block_till_done()
+    return pool
+
+
+async def test_mqtt_hgi_found_while_running_is_received(
+    hass: HomeAssistant,
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """Packets of a newly found HGI come in without a reload."""
+    with patch(
+        "custom_components.ramses_cc.coordinator.add_to_include_lists"
+    ) as include:
+        pool = await _find_hgi_while_running(
+            hass,
+            mock_coordinator,
+            {
+                SZ_SERIAL_PORT: {SZ_PORT_NAME: "mqtt_ha"},
+                CONF_SCHEMA: {SZ_OWNER: "me"},
+            },
+        )
+
+    (child,) = pool._children
+    assert str(child.hgi_id) == "18:999999"
+    assert child.is_connected
+    assert child.pkts_received == 1
+    # Not accepted yet: it only receives.
+    assert not child.accepted
+    assert not child.is_sendable
+    # ramses_rf must not filter it out.
+    include.assert_called_once_with(mock_coordinator.client, "18:999999")
+    assert cast(Any, mock_coordinator.client).config.known_list == {
+        "18:999999": {"class": "HGI"}
+    }
+
+
+async def test_mqtt_primary_found_while_running_may_send(
+    hass: HomeAssistant,
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """The primary HGI is accepted from the start, so it may also send."""
+    pool = await _find_hgi_while_running(
+        hass,
+        mock_coordinator,
+        {
+            SZ_SERIAL_PORT: {
+                SZ_PORT_NAME: "mqtt://broker:1883/RAMSES/GATEWAY/18:999999"
+            },
+            CONF_SCHEMA: {SZ_OWNER: "me"},
+        },
+    )
+
+    (child,) = pool._children
+    assert child.pkts_received == 1
+    assert child.accepted
+    assert child.is_sendable
+
+
+async def test_mqtt_hgi_not_for_the_pool_is_not_added(
+    hass: HomeAssistant,
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """An HGI that a reload would leave out is not added either."""
+    cast(Any, mock_coordinator).extract_pool_hgis_from_schema = MagicMock(
+        return_value=[]
+    )
+    pool = await _find_hgi_while_running(
+        hass,
+        mock_coordinator,
+        {
+            SZ_SERIAL_PORT: {SZ_PORT_NAME: "mqtt_ha"},
+            CONF_SCHEMA: {SZ_OWNER: "me"},
+        },
+    )
+
+    assert not pool._children
+    assert "18:999999" in mock_coordinator.entry.options[CONF_SCHEMA]
 
 
 # -- _get_accepted_hgi_ids tests (issue 1119) -----------------------------

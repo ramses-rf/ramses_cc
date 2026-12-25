@@ -287,11 +287,13 @@ class RamsesMqttPoolBridge:
         # 5. Wait for at least one child to come online (best-effort).
         #    LWT online messages arrive asynchronously from MQTT.
         #    If no child comes online within the timeout, continue
-        #    anyway — children may come online later.
+        #    anyway — children may come online later.  Without a known
+        #    HGI (first setup) there is no child to wait for.
         try:
-            await self._pool._wait_for_any_connection(
-                timeout=self._wait_online_timeout
-            )
+            if self._configured_hgi_ids:
+                await self._pool._wait_for_any_connection(
+                    timeout=self._wait_online_timeout
+                )
         except exc.TransportError as err:
             _LOGGER.warning(
                 "MqttPoolBridge: no child came online within %ss: %s",
@@ -942,6 +944,19 @@ class RamsesMqttPoolBridge:
         is_new = hgi_id not in self._configured_hgi_ids
         if is_new:
             self._configured_hgi_ids.append(hgi_id)
+            if accepted is not None:
+                # The pool checks who may send again with every packet,
+                # and without an accepted set that is every member.
+                may_send = self._pool._accepted_hgis
+                if may_send is None:
+                    may_send = frozenset(
+                        str(child.hgi_id)
+                        for child in self._pool._children
+                        if child.accepted
+                    )
+                self._pool.set_accepted_hgis(
+                    {*may_send, hgi_id} if accepted else {*may_send} - {hgi_id}
+                )
         self._adapter.add_child(hgi_id, accepted=accepted)
         if hgi_id in self._online_hgis:
             if is_new:

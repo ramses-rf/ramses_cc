@@ -44,5 +44,5 @@ flowchart TD
 - Packets from a new HGI are forwarded if heard by an accepted pool member
 - Scan engine sees them via raw handler and creates discovery entries
 - **Config-entry reload** is the membership-change mechanism (invariant 19) — no runtime `add_child()`
-- Newly wildcard-discovered MQTT IDs remain non-routable discovery records until acceptance and reload (invariant 21)
+- Newly wildcard-discovered MQTT IDs join the running pool as receive-only children, and remain non-routable until acceptance and reload (invariant 21)
 - Cold-start after reload: new child uses deterministic primary fallback until RSSI samples accumulate

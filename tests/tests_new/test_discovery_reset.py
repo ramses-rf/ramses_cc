@@ -612,6 +612,58 @@ class TestCoordinatorUnloadFilter:
         assert args[3] is not None
         dm.stop.assert_called_once()
 
+    async def test_stop_scan_does_not_undo_a_move(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A device moved in the schema stays there during the reload.
+
+        The client that is stopping still knows the old zone.
+        """
+        moved = {
+            "01:111111": {"zones": {"00": {"actuators": ["04:034720"]}}},
+            "01:222222": {"zones": {"00": {"actuators": ["04:056053"]}}},
+        }
+        entry = MagicMock()
+        entry.entry_id = "test_entry"
+        entry.domain = DOMAIN
+        entry.options = {
+            CONF_SCHEMA: moved,
+            CONF_ADVANCED_FEATURES: {CONF_PASSIVE_SCAN: True},
+            CONF_RAMSES_RF: {},
+        }
+
+        coordinator = RamsesCoordinator(hass, entry)
+        coordinator.client = _make_mock_client()
+        cast(Any, coordinator.client).get_state = MagicMock(
+            return_value=(
+                {
+                    "01:111111": {
+                        "zones": {
+                            "00": {"actuators": ["04:034720", "04:056053"]}
+                        }
+                    },
+                    "01:222222": {"zones": {"00": {}}},
+                },
+                {},
+            )
+        )
+        cast(Any, coordinator.store).async_save = AsyncMock()
+        hass.config_entries.async_update_entry = MagicMock()
+
+        dm = MagicMock()
+        dm.export_state.return_value = {
+            SZ_DISCOVERY_DEVICES: {},
+            SZ_DISCOVERY_SCAN_STATE: '{"devices": []}',
+        }
+        dm.refresh_device_comments.side_effect = lambda comments, _: comments
+        dm.get_blocked_ids.return_value = set()
+        coordinator.discovery_manager = dm
+
+        await coordinator._async_stop_discovery_scan()
+
+        cast(Any, coordinator.store).async_save.assert_awaited_once()
+        hass.config_entries.async_update_entry.assert_not_called()
+
     async def test_stop_scan_filters_removed_device(
         self, hass: HomeAssistant
     ) -> None:
