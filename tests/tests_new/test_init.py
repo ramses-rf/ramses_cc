@@ -466,6 +466,50 @@ async def test_async_update_listener_suppressed_updates(
         mock_reload.assert_called_once_with(entry.entry_id)
 
 
+async def test_setup_entry_resets_stale_suppress_reload(
+    hass: HomeAssistant, mock_coordinator: MagicMock
+) -> None:
+    """A startup write before listener registration must not leak a credit.
+
+    Regression test for issue 1513: writes made during async_setup() or
+    async_start() queue no listener task (the update listener is only
+    registered at the end of async_setup_entry), so their suppress_reload
+    credit is never consumed.  Left in place, the stale credit suppresses
+    the reload of the first legitimate external schema change.  Setup
+    resets the counter just before registering the listener.
+    """
+    entry = MagicMock()
+    entry.entry_id = "test_stale_suppress_reset"
+    entry.options = {}
+    entry.runtime_data = None
+
+    # Simulate a write to the options during startup (before the listener
+    # exists): the credit is taken but no listener will ever consume it
+    mock_coordinator.suppress_reload = 0
+
+    async def _write_during_start() -> None:
+        mock_coordinator.suppress_reload = 1
+
+    mock_coordinator.async_start = AsyncMock(side_effect=_write_during_start)
+
+    with (
+        patch(
+            "custom_components.ramses_cc.RamsesCoordinator",
+            return_value=mock_coordinator,
+        ),
+        patch("custom_components.ramses_cc.async_register_domain_services"),
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            AsyncMock(),
+        ),
+    ):
+        from custom_components.ramses_cc import async_setup_entry
+
+        assert await async_setup_entry(hass, entry) is None
+        assert mock_coordinator.suppress_reload == 0  # noqa: SLF001
+
+
 async def test_async_unload_entry_success(
     hass: HomeAssistant, mock_coordinator: MagicMock
 ) -> None:

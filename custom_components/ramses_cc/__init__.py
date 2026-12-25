@@ -396,6 +396,13 @@ async def async_setup_entry(
     )  # for Events
     _LOGGER.debug("Finished registering domain services and events")
 
+    # Credits outstanding at this point are leaks by construction: writes
+    # made before the listener existed queued no listener task, so nothing
+    # will ever consume them — and the first legitimate external change
+    # would swallow its reload on the stale credit (issue 1513).  Resetting
+    # here cannot reintroduce issue 1279: no listener task can be pending,
+    # because no listener existed to queue one.
+    coordinator.suppress_reload = 0
     entry.async_on_unload(entry.add_update_listener(async_update_listener))
 
     _LOGGER.debug("Successfully set up entry %s", entry.entry_id)
