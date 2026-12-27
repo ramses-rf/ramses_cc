@@ -921,10 +921,11 @@ def device_in_schema(schema: _SchemaT, device_id: str) -> bool:
 
     tcs_entry = schema.get(parent_id)
     if isinstance(tcs_entry, dict):
-        if child_idx == "HW":
-            return SZ_DHW_SYSTEM in tcs_entry
+        if child_idx == "HW" and SZ_DHW_SYSTEM in tcs_entry:
+            return True
         zones = tcs_entry.get(SZ_ZONES)
-        return isinstance(zones, dict) and child_idx in zones
+        if isinstance(zones, dict) and child_idx in zones:
+            return True
 
     # UFH circuit: the parent UFC is nested under a TCS entry
     for tcs_entry in schema.values():
@@ -949,15 +950,15 @@ def _remove_child_from_schema(schema: _SchemaT, child_id: str) -> None:
     tcs_entry = schema.get(parent_id)
     if isinstance(tcs_entry, dict):
         # "HW" is the DHW zone; other indexes are heating zones
-        if child_idx == "HW":
+        if child_idx == "HW" and SZ_DHW_SYSTEM in tcs_entry:
             tcs_entry.pop(SZ_DHW_SYSTEM, None)
-        else:
-            zones = tcs_entry.get(SZ_ZONES)
-            if isinstance(zones, dict):
-                zones.pop(child_idx, None)
-                if not zones:
-                    del tcs_entry[SZ_ZONES]
-        return
+            return
+        zones = tcs_entry.get(SZ_ZONES)
+        if isinstance(zones, dict) and child_idx in zones:
+            zones.pop(child_idx, None)
+            if not zones:
+                del tcs_entry[SZ_ZONES]
+            return
 
     # UFH circuit: the parent UFC is nested under a TCS entry
     for tcs_entry in schema.values():
