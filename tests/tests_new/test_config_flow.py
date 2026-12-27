@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from datetime import timedelta as td
 from importlib.metadata import version
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import probatio as prob
 import pytest
@@ -3257,7 +3257,7 @@ async def test_review_discovered_accept_device(hass: HomeAssistant) -> None:
     # Should create entry (save)
     assert result.get("type") == FlowResultType.CREATE_ENTRY
     mock_coord.discovery_manager.accept_device.assert_called_once_with(
-        "04:056053", owner="henk", ctl_id=None
+        "04:056053", owner="henk", ctl_id=None, existing_schema=ANY
     )
     # Per-device owner must be written to the schema entry, not overridden
     # by the root owner (regression: owner was silently replaced with
@@ -3864,7 +3864,7 @@ async def test_review_discovered_per_device_overrides_bulk(
     )
     assert result.get("type") == FlowResultType.CREATE_ENTRY
     mock_coord.discovery_manager.accept_device.assert_called_once_with(
-        "04:056053", owner="me", ctl_id=None
+        "04:056053", owner="me", ctl_id=None, existing_schema=ANY
     )
     mock_coord.discovery_manager.discard_device.assert_called_once_with(
         "04:056054"
@@ -4008,7 +4008,7 @@ async def test_review_discovered_bulk_none_per_device_still_works(
     )
     assert result.get("type") == FlowResultType.CREATE_ENTRY
     mock_coord.discovery_manager.accept_device.assert_called_once_with(
-        "04:056053", owner="me", ctl_id=None
+        "04:056053", owner="me", ctl_id=None, existing_schema=ANY
     )
     mock_coord.discovery_manager.discard_device.assert_called_once_with(
         "04:056054"

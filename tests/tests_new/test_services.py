@@ -3400,7 +3400,12 @@ async def test_accept_discovered_device_with_schema_entry(
     await handler.async_accept_discovered_device(call)
 
     mock_coordinator.discovery_manager.accept_device.assert_called_once_with(
-        "04:056053", owner="henk", schema_entry=None, ctl_id=None
+        "04:056053",
+        owner="henk",
+        schema_entry=None,
+        ctl_id=None,
+        # The schema as it was before this accept merged anything into it.
+        existing_schema={},
     )
     # Verify schema was merged into options
     assert CONF_SCHEMA in mock_coordinator.options
@@ -6622,3 +6627,30 @@ def test_resolve_bound_ctl() -> None:
     assert resolve_bound_ctl("23:111111", {"23:111111": {}}) == "23:111111"
     assert resolve_bound_ctl("04:111111", schema) is None  # not a CTL prefix
     assert resolve_bound_ctl(None, schema) is None
+
+
+def test_extract_device_ids_after_bulk_trv_accept() -> None:
+    """End-to-end extraction check for the issue-1521 scenario.
+
+    Two same-zone TRVs accepted in a bulk run must both be visible to
+    discover_known_devices afterwards — before the fix, the second
+    overwrote the first in the single sensor slot.
+    """
+    from custom_components.ramses_cc.discovery import DiscoveryManager
+    from custom_components.ramses_cc.services import RamsesServiceHandler
+    from ramses_rf.helpers import deep_merge
+
+    schema: dict = {}
+    for trv in ("04:034684", "04:106557"):
+        frag = DiscoveryManager.generate_schema_entry(
+            trv,
+            "TRV",
+            ctl_id="01:216136",
+            zone_index="03",
+            existing_schema=schema,
+        )
+        schema = deep_merge(frag, schema)
+
+    ids = RamsesServiceHandler._extract_device_ids_from_schema(schema)
+    assert "04:034684" in ids
+    assert "04:106557" in ids

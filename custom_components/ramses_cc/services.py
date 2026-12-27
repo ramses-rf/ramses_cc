@@ -1677,6 +1677,9 @@ class RamsesServiceHandler:
                 owner=owner,
                 schema_entry=schema_entry,
                 ctl_id=ctl_id,
+                existing_schema=config_schema
+                if isinstance(config_schema, dict)
+                else None,
             )
         except ValueError as err:
             raise ServiceValidationError(str(err)) from err
