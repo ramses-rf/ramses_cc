@@ -4940,6 +4940,52 @@ def test_remove_device_ufh_circuit_prunes_empty_parents() -> None:
     assert SZ_UFH_SYSTEM not in result["01:123456"]
 
 
+def test_device_in_schema_ufh_circuit_with_top_level_ufc_traits() -> None:
+    """Top-level UFC trait dicts must not shadow nested UFH circuits."""
+    schema: dict[str, Any] = {
+        "01:123456": {
+            SZ_UFH_SYSTEM: {
+                "02:654321": {
+                    SZ_CIRCUITS: {
+                        "00": {"zone_index": "00"},
+                        "01": {"zone_index": "01"},
+                    }
+                },
+            },
+        },
+        "02:654321": {"_class": "UFC", SZ_TR_OWNER: "me"},
+    }
+    assert device_in_schema(schema, "02:654321_00")
+    assert device_in_schema(schema, "02:654321_01")
+    assert not device_in_schema(schema, "02:654321_02")
+
+
+def test_remove_device_ufh_circuit_with_top_level_ufc_traits() -> None:
+    """Removing a UFH circuit still works when the UFC has top-level traits."""
+    schema: dict[str, Any] = {
+        "01:123456": {
+            SZ_UFH_SYSTEM: {
+                "02:654321": {
+                    SZ_CIRCUITS: {
+                        "00": {"zone_index": "00"},
+                        "01": {"zone_index": "01"},
+                    }
+                },
+            },
+        },
+        "02:654321": {"_class": "UFC", SZ_TR_OWNER: "me"},
+    }
+    result = remove_device_from_schema(schema, "02:654321_00")
+    assert result["01:123456"][SZ_UFH_SYSTEM]["02:654321"][SZ_CIRCUITS] == {
+        "01": {"zone_index": "01"}
+    }
+    assert result["02:654321"] == {"_class": "UFC", SZ_TR_OWNER: "me"}
+
+    result2 = remove_device_from_schema(result, "02:654321_01")
+    assert SZ_UFH_SYSTEM not in result2["01:123456"]
+    assert result2["02:654321"] == {"_class": "UFC", SZ_TR_OWNER: "me"}
+
+
 def test_remove_device_ufh_circuit_skips_malformed() -> None:
     """Malformed UFH structures are skipped without error."""
     schema: dict[str, Any] = {
