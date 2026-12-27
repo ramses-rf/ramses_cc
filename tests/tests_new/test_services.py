@@ -3400,7 +3400,12 @@ async def test_accept_discovered_device_with_schema_entry(
     await handler.async_accept_discovered_device(call)
 
     mock_coordinator.discovery_manager.accept_device.assert_called_once_with(
-        "04:056053", owner="henk", schema_entry=None, ctl_id=None
+        "04:056053",
+        owner="henk",
+        schema_entry=None,
+        ctl_id=None,
+        # The schema as it was before this accept merged anything into it.
+        existing_schema={},
     )
     # Verify schema was merged into options
     assert CONF_SCHEMA in mock_coordinator.options
@@ -6638,7 +6643,11 @@ def test_extract_device_ids_after_bulk_trv_accept() -> None:
     schema: dict = {}
     for trv in ("04:034684", "04:106557"):
         frag = DiscoveryManager.generate_schema_entry(
-            trv, "TRV", ctl_id="01:216136", zone_index="03"
+            trv,
+            "TRV",
+            ctl_id="01:216136",
+            zone_index="03",
+            existing_schema=schema,
         )
         schema = deep_merge(frag, schema)
 
