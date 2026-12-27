@@ -1686,6 +1686,12 @@ class DiscoveryManager:
         for entry in self.get_devices():
             if entry.metadata.name_mismatch:
                 result.append(entry)
+        # name_mismatch annotations live on composite zone ids, which are
+        # excluded from get_devices() (issue 1520) — scan the annotation
+        # carriers too or the review section goes empty.
+        for entry in self.get_annotation_entries():
+            if entry.metadata.name_mismatch:
+                result.append(entry)
         return result
 
     # ── Communication quality (issue 1047) ───────────────────────
@@ -2013,7 +2019,14 @@ class DiscoveryManager:
                 )
             lines.append("")
 
-        name_mm = [e for e in self.get_devices() if e.metadata.name_mismatch]
+        name_mm = [
+            e
+            for e in (
+                *self.get_devices(),
+                *self.get_annotation_entries(),
+            )
+            if e.metadata.name_mismatch
+        ]
         if counts.get("name_mismatch") and name_mm:
             lines.append(
                 f"**{counts['name_mismatch']} zone name mismatch(es):**\n"
@@ -2122,7 +2135,14 @@ class DiscoveryManager:
             # (e.g. name_mismatch, issue 947).  Exclude them whenever a
             # lifecycle filter is applied so they can never surface in the
             # new-device review section (ramses-rf/ramses_cc issue 1435).
-            if _is_child_id(device_id) and status is not None:
+            if _is_child_id(device_id):
+                # Composite ids (<ctl>_<idx>, <ctl>_HW, UFH circuits) are
+                # annotation carriers, not devices — they must never
+                # participate in the device discovery lifecycle (issue
+                # 1435) and must not leak to unfiltered consumers, who
+                # would render them as phantom devices with working
+                # accept/discard actions (issue 1520).  Internal callers
+                # that need the annotations use get_annotation_entries().
                 continue
 
             # When a status/enabled filter is applied, skip devices that
@@ -2172,6 +2192,32 @@ class DiscoveryManager:
                     )
                 )
 
+        return entries
+
+    def get_annotation_entries(self) -> list[DiscoveredDeviceEntry]:
+        """Get entries for composite child ids — annotation carriers.
+
+        Zone ids (``<ctl>_<idx>``), ``<ctl>_HW`` and UFH circuits are not
+        devices, but metadata keyed by them carries review annotations
+        (the ``name_mismatch`` mechanism, issue 947).  These entries exist
+        only so internal consumers can present those annotations; they are
+        excluded from :meth:`get_devices` and must never be offered
+        accept/discard actions (issue 1520).
+
+        :return: Entries for composite child ids, with stub scan data.
+        """
+        from ramses_rf.discovery_scan import DiscoveredDevice
+
+        entries: list[DiscoveredDeviceEntry] = []
+        for device_id, meta in self.metadata.items():
+            if not _is_child_id(device_id):
+                continue
+            entries.append(
+                DiscoveredDeviceEntry(
+                    device=DiscoveredDevice.stub(device_id),
+                    metadata=meta,
+                )
+            )
         return entries
 
     def get_device(self, device_id: str) -> DiscoveredDeviceEntry | None:

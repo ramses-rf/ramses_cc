@@ -66,7 +66,7 @@ from .const import (
     SZ_TR_OWNER,
     SZ_TR_SKIPPED,
 )
-from .discovery import resolve_bound_ctl
+from .discovery import _is_child_id, resolve_bound_ctl
 from .exceptions import RamsesBindingError, RamsesProtocolError
 from .helpers import (
     add_to_include_lists,
@@ -1600,6 +1600,13 @@ class RamsesServiceHandler:
         schema_entry = call.data.get("schema_entry")
         ctl_id = call.data.get("ctl_id")
 
+        if _is_child_id(device_id):
+            raise ServiceValidationError(
+                f"{device_id} is a zone or circuit id, not a device — "
+                "composite ids never participate in the device discovery "
+                "lifecycle (issue 1520)"
+            )
+
         # Validate a user-supplied schema_entry before it is merged: its
         # top-level keys must be device ids or orphan-list keys.  A bare
         # traits dict (e.g. {"_class": "FAN"} — missing the device-id key)
@@ -1969,6 +1976,12 @@ class RamsesServiceHandler:
             raise HomeAssistantError("Passive device scan is not enabled")
 
         device_id = call.data["device_id"]
+        if _is_child_id(device_id):
+            raise ServiceValidationError(
+                f"{device_id} is a zone or circuit id, not a device — "
+                "composite ids never participate in the device discovery "
+                "lifecycle (issue 1520)"
+            )
         try:
             self._coordinator.discovery_manager.discard_device(device_id)
         except ValueError as err:
@@ -1991,6 +2004,12 @@ class RamsesServiceHandler:
             raise HomeAssistantError("Passive device scan is not enabled")
 
         device_id = call.data["device_id"]
+        if _is_child_id(device_id):
+            raise ServiceValidationError(
+                f"{device_id} is a zone or circuit id, not a device — "
+                "composite ids never participate in the device discovery "
+                "lifecycle (issue 1520)"
+            )
         try:
             self._coordinator.discovery_manager.remove_device(device_id)
         except ValueError as err:
