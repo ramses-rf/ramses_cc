@@ -141,7 +141,7 @@ from .const import (
     build_hgi_comment,
     ensure_hgi_comment_warning,
 )
-from .discovery import DiscoveryManager
+from .discovery import DiscoveryManager, DiscoveryStatus
 from .fan_handler import RamsesFanHandler
 from .helpers import (
     add_to_include_lists,
@@ -5080,14 +5080,29 @@ class RamsesCoordinator(DataUpdateCoordinator):
                 import json as _json
 
                 devices = discovery_state.get("devices", {})
-                filtered_devices = {
-                    dev_id: meta
+                # Only ACCEPTED metadata is schema-dependent: a device the
+                # user removed from the schema must lose that status and
+                # re-discover as NEW.  Every other status is a user
+                # decision or observation that must survive the reload —
+                # DISCARDED/REMOVED tombstones (spam prevention), NEW
+                # (else the device is re-notified, and unprotected against
+                # auto-placement by topology sync), LOST.  Dropping them
+                # here is why discarded/new devices came back as new
+                # after every reload (issue 1523).
+                keep_ids = {
+                    dev_id
                     for dev_id, meta in devices.items()
                     if dev_id in self._discovery_filter_ids
+                    or meta.get("status") != DiscoveryStatus.ACCEPTED
                 }
-                discovery_state["devices"] = filtered_devices
+                discovery_state["devices"] = {
+                    dev_id: meta
+                    for dev_id, meta in devices.items()
+                    if dev_id in keep_ids
+                }
 
-                # Filter scan_state so scan re-discovers removed devices
+                # Filter scan_state with the same keep-set (scan entries
+                # carry no status of their own).
                 scan_state = discovery_state.get("scan_state", "")
                 if scan_state:
                     try:
@@ -5095,7 +5110,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
                         scan_data["devices"] = [
                             d
                             for d in scan_data.get("devices", [])
-                            if d.get("device_id") in self._discovery_filter_ids
+                            if d.get("device_id") in keep_ids
                         ]
                         discovery_state["scan_state"] = _json.dumps(scan_data)
                     except (ValueError, KeyError):

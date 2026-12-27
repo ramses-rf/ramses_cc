@@ -514,6 +514,95 @@ class TestCoordinatorUnloadFilter:
         assert REMOVED_ID not in scan_ids
         assert KEPT_ID in scan_ids
 
+    async def test_unload_keeps_discarded_and_new_tombstones(
+        self, hass: HomeAssistant
+    ) -> None:
+        """DISCARDED/NEW/REMOVED metadata must survive a reload (issue 1523).
+
+        The unload filter exists only to reset ACCEPTED metadata of
+        schema-removed devices.  Tombstones and unaccepted devices are
+        user decisions, not schema state — dropping them re-listed
+        discarded devices as new after every reload.
+        """
+        KEPT_ID = FAN_ID
+        DISCARDED_ID = CO2_ID
+        NEW_ID = "04:111111"
+        REMOVED_ID2 = "04:222222"
+        GONE_ACCEPTED_ID = "04:333333"
+
+        def meta(status: str) -> dict[str, Any]:
+            return {
+                "status": status,
+                "enabled": status == "accepted",
+                "faked": False,
+                "schema_entry": None,
+                "owner": None,
+            }
+
+        entry = MagicMock()
+        entry.entry_id = "test_entry"
+        entry.domain = DOMAIN
+        entry.options = {
+            CONF_SCHEMA: {KEPT_ID: {}},
+            SZ_KNOWN_LIST: {},
+            CONF_ADVANCED_FEATURES: {},
+            CONF_RAMSES_RF: {},
+        }
+        entry.async_on_unload = MagicMock()
+
+        coordinator = RamsesCoordinator(hass, entry)
+        coordinator.client = _make_mock_client()
+        coordinator.entities = {}
+        coordinator.remotes = {}
+
+        coordinator.discovery_manager = MagicMock()
+        coordinator.discovery_manager.export_state.return_value = {
+            SZ_DISCOVERY_DEVICES: {
+                KEPT_ID: meta("accepted"),
+                DISCARDED_ID: meta("discarded"),
+                NEW_ID: meta("new"),
+                REMOVED_ID2: meta("removed"),
+                GONE_ACCEPTED_ID: meta("accepted"),
+            },
+            SZ_DISCOVERY_SCAN_STATE: json.dumps(
+                {
+                    "devices": [
+                        _make_scan_device(d)
+                        for d in (
+                            KEPT_ID,
+                            DISCARDED_ID,
+                            NEW_ID,
+                            REMOVED_ID2,
+                            GONE_ACCEPTED_ID,
+                        )
+                    ]
+                }
+            ),
+        }
+
+        saved_calls: list[tuple] = []
+        cast(Any, coordinator.store).async_save = AsyncMock(
+            side_effect=lambda *a, **kw: saved_calls.append(a)
+        )
+
+        await coordinator._async_save_on_unload()
+
+        assert len(saved_calls) == 1
+        discovery_state = saved_calls[0][3]
+        devices = discovery_state[SZ_DISCOVERY_DEVICES]
+        # Tombstones and NEW survive despite not being in the schema
+        assert DISCARDED_ID in devices
+        assert NEW_ID in devices
+        assert REMOVED_ID2 in devices
+        # ACCEPTED metadata of a schema-removed device is dropped
+        assert GONE_ACCEPTED_ID not in devices
+        assert KEPT_ID in devices
+        # scan_state follows the same keep-set
+        scan_data = json.loads(discovery_state[SZ_DISCOVERY_SCAN_STATE])
+        scan_ids = {d["device_id"] for d in scan_data["devices"]}
+        assert GONE_ACCEPTED_ID not in scan_ids
+        assert {DISCARDED_ID, NEW_ID, REMOVED_ID2, KEPT_ID} <= scan_ids
+
     async def test_unload_resets_flags_after_save(
         self, coordinator_with_empty_schema: RamsesCoordinator
     ) -> None:
