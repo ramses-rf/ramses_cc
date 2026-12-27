@@ -2475,8 +2475,33 @@ class DiscoveryManager:
                 )
             return _merge({SZ_ORPHANS_HEAT: [device_id]})
 
-        # ── TRV / THM / RND: zone sensor ───────────────────────────
-        if likely_type_normalized in ("TRV", "THM", "RND"):
+        # ── TRV: zone actuator (never the single sensor slot) ───────
+        if likely_type_normalized == "TRV":
+            if ctl_id and zone_index:
+                # Actuators, never the single sensor slot: scan data cannot
+                # know which TRV the controller elected as zone sensor, and
+                # scalar merge would silently overwrite same-zone siblings
+                # accepted earlier (issue 1521).  Topology sync enriches the
+                # sensor slot later, from real bindings.
+                return _merge(
+                    {
+                        ctl_id: {
+                            SZ_ZONES: {
+                                zone_index: {SZ_ACTUATORS: [device_id]},
+                            },
+                        },
+                    }
+                )
+            # No zone (with or without a ctl_id) — put in top-level
+            # orphans_heat.  The TCS-level ``orphans`` list is validated by
+            # ramses_rf's PARENT_RULES and only accepts BdrSwitch /
+            # OtbGateway / UfhController actuators, so a TrvActuator or
+            # Thermostat placed there raises SchemaInconsistentError at
+            # setup time (see issue 813).
+            return _merge({SZ_ORPHANS_HEAT: [device_id]})
+
+        # ── THM / RND: zone sensor (genuine sensor-only devices) ─────
+        if likely_type_normalized in ("THM", "RND"):
             if ctl_id and zone_index:
                 return _merge(
                     {

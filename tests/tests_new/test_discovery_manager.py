@@ -658,15 +658,54 @@ class TestGenerateSchemaEntry:
         }
 
     def test_trv_with_ctl_and_zone(self) -> None:
+        """TRVs go to the actuators list, never the single sensor slot.
+
+        Scan data cannot know which TRV the controller elected as zone
+        sensor, and scalar merge of the sensor slot would silently overwrite
+        same-zone siblings accepted earlier (issue 1521).
+        """
         result = DiscoveryManager.generate_schema_entry(
             "04:056053", "TRV", ctl_id="01:145038", zone_index="02"
         )
         from ramses_rf.const import (
+            SZ_ACTUATORS,
             SZ_SENSOR,
             SZ_ZONES,
         )
 
-        assert result["01:145038"][SZ_ZONES]["02"][SZ_SENSOR] == "04:056053"
+        zon = result["01:145038"][SZ_ZONES]["02"]
+        assert "04:056053" in zon[SZ_ACTUATORS]
+        assert SZ_SENSOR not in zon
+
+    def test_two_trvs_same_zone_survive_merge(self) -> None:
+        """Bulk-accepting two TRVs of one zone keeps both (issue 1521).
+
+        Before the fix both went to the single sensor slot and the second
+        deep_merge overwrote the first, so the first device was missing
+        when the per-accept discovery trigger fired after the bulk run.
+        """
+        from ramses_rf.helpers import deep_merge
+
+        schema: dict = {}
+        for trv in ("04:056053", "04:056054"):
+            frag = DiscoveryManager.generate_schema_entry(
+                trv, "TRV", ctl_id="01:145038", zone_index="02"
+            )
+            schema = deep_merge(frag, schema)
+
+        from ramses_rf.const import SZ_ACTUATORS, SZ_ZONES
+
+        actuators = schema["01:145038"][SZ_ZONES]["02"][SZ_ACTUATORS]
+        assert sorted(actuators) == ["04:056053", "04:056054"]
+
+    def test_thm_with_ctl_and_zone_is_sensor(self) -> None:
+        """Thermostats are genuine zone sensors — sensor slot stays."""
+        result = DiscoveryManager.generate_schema_entry(
+            "22:056053", "THM", ctl_id="01:145038", zone_index="02"
+        )
+        from ramses_rf.const import SZ_SENSOR, SZ_ZONES
+
+        assert result["01:145038"][SZ_ZONES]["02"][SZ_SENSOR] == "22:056053"
 
     def test_trv_without_ctl_goes_to_orphans(self) -> None:
         result = DiscoveryManager.generate_schema_entry("04:056053", "TRV")
@@ -1138,8 +1177,14 @@ class TestGenerateSchemaEntryEdgeCases:
         assert "07:444444" in result[SZ_ORPHANS_HEAT]
 
     def test_trv_with_ctl_and_zone(self) -> None:
-        """TRV with ctl_id and zone_index becomes a zone sensor."""
+        """TRV with ctl_id and zone_index becomes a zone actuator.
+
+        Never the single sensor slot — scan data cannot know which TRV is
+        the elected zone sensor, and scalar merge would overwrite same-zone
+        siblings (issue 1521).
+        """
         from ramses_rf.const import (
+            SZ_ACTUATORS,
             SZ_SENSOR,
             SZ_ZONES,
         )
@@ -1147,7 +1192,9 @@ class TestGenerateSchemaEntryEdgeCases:
         result = DiscoveryManager.generate_schema_entry(
             "04:555555", "TRV", ctl_id="01:111111", zone_index="02"
         )
-        assert result["01:111111"][SZ_ZONES]["02"][SZ_SENSOR] == "04:555555"
+        zon = result["01:111111"][SZ_ZONES]["02"]
+        assert "04:555555" in zon[SZ_ACTUATORS]
+        assert SZ_SENSOR not in zon
 
     def test_trv_with_ctl_no_zone(self) -> None:
         """TRV with ctl_id but no zone goes to orphans_heat, not TCS orphans.
