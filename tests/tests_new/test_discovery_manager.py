@@ -686,9 +686,7 @@ class TestGenerateSchemaEntry:
         Scalar merge would silently overwrite the occupant — a sibling TRV
         or a real thermostat (issue 1521).
         """
-        existing = {
-            "01:145038": {"zones": {"02": {"sensor": "04:056053"}}}
-        }
+        existing = {"01:145038": {"zones": {"02": {"sensor": "04:056053"}}}}
         result = DiscoveryManager.generate_schema_entry(
             "04:056054",
             "TRV",
@@ -1272,9 +1270,7 @@ class TestGenerateSchemaEntryEdgeCases:
             SZ_ZONES,
         )
 
-        existing = {
-            "01:111111": {"zones": {"02": {"sensor": "22:000099"}}}
-        }
+        existing = {"01:111111": {"zones": {"02": {"sensor": "22:000099"}}}}
         frag = DiscoveryManager.generate_schema_entry(
             "22:012299",
             "THM",
