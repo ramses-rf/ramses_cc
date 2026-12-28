@@ -88,6 +88,7 @@
                     "send_packet": "Enable send_packet service for broadcasting bespoke packets",
                     "message_events": "Emit event for messages matching this regular expression",
                     "passive_scan": "Enable passive device scan to discover unknown RF devices",
+                    "enforce_service_admin": "Restrict sensitive services to administrators",
                     "auto_notify": "Send persistent notifications when new devices are found",
                     "lost_threshold_days": "Days without traffic before marking a device as lost",
                     "gateway_offline_notify": "Notify when gateway is offline",
@@ -96,6 +97,7 @@
                 "data_description": {
                     "message_events": "Enter a regular expression against which to match messages. For example `RP.* 10:` will emit an event for every RP message sent by an OTB.",
                     "passive_scan": "Listens to RF traffic and identifies unknown devices. Discovered devices can be reviewed and added to the schema via service calls.",
+                    "enforce_service_admin": "Only administrator users may call services that inject RF traffic, impersonate devices, or change system composition and configuration. Automations and system-internal calls continue to work. Disable only for legacy configurations that cannot yet use administrator accounts.",
                     "auto_notify": "When enabled, a persistent notification appears when new unknown devices are discovered.",
                     "lost_threshold_days": "Number of days an accepted device can go without being seen before it is marked as lost.",
                     "gateway_offline_notify": "When enabled, a persistent notification appears when the gateway has not received RF packets for the timeout period. Disable for very quiet networks (e.g. a single PIV fan).",
@@ -127,6 +129,9 @@
         }
     },
     "exceptions": {
+        "service_admin_required": {
+            "message": "Administrator privileges are required to call {service}."
+        },
         "service_device_id_missing": {
             "message": "Cannot get parameter: Destination 'device_id' is missing or invalid in call: {data}"
         },
@@ -225,6 +230,7 @@
                     "send_packet": "Enable send_packet service for casting bespoke packets",
                     "message_events": "Regular expression to use as event filter",
                     "passive_scan": "Enable passive device scan to discover unknown RF devices",
+                    "enforce_service_admin": "Restrict sensitive services to administrators",
                     "auto_notify": "Send persistent notifications when new devices are found",
                     "lost_threshold_days": "Days without traffic before marking a device as lost",
                     "gateway_offline_notify": "Notify when gateway is offline",
@@ -233,6 +239,7 @@
                 "data_description": {
                     "message_events": "Emit a ramses_cc event for each message matching the filter. For example `RP.* 10:` will emit an event for each message sent by an OTB. Leave empty to deactivate.",
                     "passive_scan": "Listens to RF traffic and identifies unknown devices. Discovered devices can be reviewed and added to the schema via service calls.",
+                    "enforce_service_admin": "Only administrator users may call services that inject RF traffic, impersonate devices, or change system composition and configuration. Automations and system-internal calls continue to work. Disable only for legacy configurations that cannot yet use administrator accounts.",
                     "auto_notify": "When enabled, a persistent notification appears when new unknown devices are discovered.",
                     "lost_threshold_days": "Number of days an accepted device can go without being seen before it is marked as lost.",
                     "gateway_offline_notify": "When enabled, a persistent notification appears when the gateway has not received RF packets for the timeout period. Disable for very quiet networks (e.g. a single PIV fan).",

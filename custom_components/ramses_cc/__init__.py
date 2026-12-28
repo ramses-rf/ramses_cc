@@ -113,6 +113,11 @@ from .schemas import (
     device_in_schema,
     migrate_known_list_traits,
 )
+from .service_auth import (
+    ADMIN_ONLY_ENTITY_SERVICES,
+    admin_guarded_entity_service,
+    register_domain_service,
+)
 from .typing import RamsesConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -300,7 +305,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 entity_device_classes=SVCS_ENTITY_DEVICE_CLASSES.get(key),
                 entity_domain=entity_domain,
                 schema=schema,
-                func=f"async_{key}",
+                func=(
+                    admin_guarded_entity_service(key)
+                    if key in ADMIN_ONLY_ENTITY_SERVICES
+                    else f"async_{key}"
+                ),
                 supports_response=supports_resp,
             )
 
@@ -857,23 +866,23 @@ def async_register_domain_services(
         await _coordinator.async_set_polling_interval(call)
 
     # register the handlers
-    hass.services.async_register(
-        DOMAIN, SVC_BIND_DEVICE, async_bind_device, schema=SCH_BIND_DEVICE
+    register_domain_service(
+        hass, SVC_BIND_DEVICE, async_bind_device, schema=SCH_BIND_DEVICE
     )
 
-    hass.services.async_register(
-        DOMAIN, SVC_FORCE_UPDATE, async_force_update, schema=SCH_NO_SVC_PARAMS
+    register_domain_service(
+        hass, SVC_FORCE_UPDATE, async_force_update, schema=SCH_NO_SVC_PARAMS
     )
 
-    hass.services.async_register(
-        DOMAIN,
+    register_domain_service(
+        hass,
         SVC_SYNC_TOPOLOGY,
         async_sync_topology,
         schema=SCH_NO_SVC_PARAMS,
     )
 
-    hass.services.async_register(
-        DOMAIN,
+    register_domain_service(
+        hass,
         SVC_DISCOVER_KNOWN_DEVICES,
         async_discover_known_devices,
         schema=SCH_DISCOVER_KNOWN_DEVICES,
@@ -883,44 +892,44 @@ def async_register_domain_services(
     if entry.options.get(CONF_ADVANCED_FEATURES, {}).get(
         CONF_PASSIVE_SCAN, True
     ):
-        hass.services.async_register(
-            DOMAIN,
+        register_domain_service(
+            hass,
             SVC_GET_DISCOVERED_DEVICES,
             async_get_discovered_devices,
             schema=SCH_GET_DISCOVERED_DEVICES,
         )
-        hass.services.async_register(
-            DOMAIN,
+        register_domain_service(
+            hass,
             SVC_ACCEPT_DISCOVERED_DEVICE,
             async_accept_discovered_device,
             schema=SCH_ACCEPT_DISCOVERED_DEVICE,
         )
-        hass.services.async_register(
-            DOMAIN,
+        register_domain_service(
+            hass,
             SVC_DISCARD_DISCOVERED_DEVICE,
             async_discard_discovered_device,
             schema=SCH_DISCARD_DISCOVERED_DEVICE,
         )
-        hass.services.async_register(
-            DOMAIN,
+        register_domain_service(
+            hass,
             SVC_REMOVE_DISCOVERED_DEVICE,
             async_remove_discovered_device,
             schema=SCH_REMOVE_DISCOVERED_DEVICE,
         )
-        hass.services.async_register(
-            DOMAIN,
+        register_domain_service(
+            hass,
             SVC_ENABLE_DISCOVERED_DEVICE,
             async_enable_discovered_device,
             schema=SCH_ENABLE_DISCOVERED_DEVICE,
         )
-        hass.services.async_register(
-            DOMAIN,
+        register_domain_service(
+            hass,
             SVC_DISABLE_DISCOVERED_DEVICE,
             async_disable_discovered_device,
             schema=SCH_DISABLE_DISCOVERED_DEVICE,
         )
-        hass.services.async_register(
-            DOMAIN,
+        register_domain_service(
+            hass,
             SVC_ADD_FAKED_REM,
             async_add_faked_rem,
             schema=SCH_ADD_FAKED_REM,
@@ -928,41 +937,41 @@ def async_register_domain_services(
 
     # remove_device is always available — users may want to remove devices
     # that were added manually or via a previous passive scan.
-    hass.services.async_register(
-        DOMAIN,
+    register_domain_service(
+        hass,
         SVC_REMOVE_DEVICE,
         async_remove_device,
         schema=SCH_REMOVE_DEVICE,
     )
     # unbind_device too — detaching a REM/DIS from a FAN is a local
     # schema operation, independent of passive scan (issue 1283).
-    hass.services.async_register(
-        DOMAIN,
+    register_domain_service(
+        hass,
         SVC_UNBIND_DEVICE,
         async_unbind_device,
         schema=SCH_UNBIND_DEVICE,
     )
 
-    hass.services.async_register(
-        DOMAIN,
+    register_domain_service(
+        hass,
         SVC_SET_FAN_PARAM,
         async_set_fan_param,
         schema=SCH_SET_FAN_PARAM_DOMAIN,
     )
-    hass.services.async_register(
-        DOMAIN,
+    register_domain_service(
+        hass,
         SVC_GET_FAN_PARAM,
         async_get_fan_param,
         schema=SCH_GET_FAN_PARAM_DOMAIN,
     )
-    hass.services.async_register(
-        DOMAIN,
+    register_domain_service(
+        hass,
         SVC_UPDATE_FAN_PARAMS,
         async_update_fan_params,
         schema=SCH_UPDATE_FAN_PARAMS_DOMAIN,
     )
-    hass.services.async_register(
-        DOMAIN,
+    register_domain_service(
+        hass,
         SVC_SET_POLLING_INTERVAL,
         async_set_polling_interval,
         schema=SCH_SET_POLLING_INTERVAL,
@@ -970,13 +979,13 @@ def async_register_domain_services(
 
     # Advanced features
     if entry.options.get(CONF_ADVANCED_FEATURES, {}).get(CONF_SEND_PACKET):
-        hass.services.async_register(
-            DOMAIN, SVC_SEND_PACKET, async_send_packet, schema=SCH_SEND_PACKET
+        register_domain_service(
+            hass, SVC_SEND_PACKET, async_send_packet, schema=SCH_SEND_PACKET
         )
         # 6f: active HVAC topology probing — always available when
         # send_packet is enabled (uses the same transport layer)
-        hass.services.async_register(
-            DOMAIN,
+        register_domain_service(
+            hass,
             SVC_PROBE_HVAC_BINDING,
             async_probe_hvac_binding,
             schema=SCH_PROBE_HVAC_BINDING,
