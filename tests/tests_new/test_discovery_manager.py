@@ -4808,3 +4808,52 @@ class TestZoneChildIdLifecycle:
         meta = manager.metadata.get("01:150000_03")
         assert meta is not None
         assert meta.status != DiscoveryStatus.REMOVED
+
+
+class TestChildIdExclusion:
+    """Composite child ids must never surface as devices (issue 1520)."""
+
+    def _manager_with_zone_annotation(self) -> DiscoveryManager:
+        manager = DiscoveryManager.__new__(DiscoveryManager)
+        manager.metadata = {
+            "01:145038_03": DeviceMetadata(
+                status=DiscoveryStatus.NEW,
+                name_mismatch="schema=Hallway controller=Hall",
+            ),
+            "04:056053": DeviceMetadata(status=DiscoveryStatus.NEW),
+        }
+        scan = MagicMock()
+        scan.get_devices.return_value = []
+        manager._scan = scan
+        manager._active_hgi_id = None
+        manager._schema_no_owner_ids = set()
+        return manager
+
+    def test_unfiltered_get_devices_excludes_child_ids(self) -> None:
+        manager = self._manager_with_zone_annotation()
+        ids = {e.device.device_id for e in manager.get_devices()}
+        assert "04:056053" in ids
+        assert "01:145038_03" not in ids
+
+    def test_filtered_get_devices_still_excludes_child_ids(self) -> None:
+        manager = self._manager_with_zone_annotation()
+        ids = {
+            e.device.device_id
+            for e in manager.get_devices(status=DiscoveryStatus.NEW)
+        }
+        assert "01:145038_03" not in ids
+
+    def test_annotation_entries_returns_carriers(self) -> None:
+        manager = self._manager_with_zone_annotation()
+        entries = manager.get_annotation_entries()
+        assert [e.device.device_id for e in entries] == ["01:145038_03"]
+        assert (
+            entries[0].metadata.name_mismatch
+            == "schema=Hallway controller=Hall"
+        )
+
+    def test_name_mismatch_devices_still_finds_zone_annotations(self) -> None:
+        """The review section must not go empty after the exclusion."""
+        manager = self._manager_with_zone_annotation()
+        mismatched = manager.get_name_mismatch_devices()
+        assert [e.device.device_id for e in mismatched] == ["01:145038_03"]

@@ -6654,3 +6654,58 @@ def test_extract_device_ids_after_bulk_trv_accept() -> None:
     ids = RamsesServiceHandler._extract_device_ids_from_schema(schema)
     assert "04:034684" in ids
     assert "04:106557" in ids
+
+
+async def test_accept_discovered_device_rejects_child_ids(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """Composite zone/circuit ids are not devices (issue 1520)."""
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+
+    mock_coordinator.discovery_manager = MagicMock()
+    handler = RamsesServiceHandler(mock_coordinator)
+    call = ServiceCall(
+        hass=mock_coordinator.hass,
+        domain=DOMAIN,
+        service="x",
+        data={"device_id": "01:145038_03"},
+    )
+    with pytest.raises(ServiceValidationError, match="not a device"):
+        await handler.async_accept_discovered_device(call)
+
+
+async def test_discard_discovered_device_rejects_child_ids(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+
+    mock_coordinator.discovery_manager = MagicMock()
+    handler = RamsesServiceHandler(mock_coordinator)
+    call = ServiceCall(
+        hass=mock_coordinator.hass,
+        domain=DOMAIN,
+        service="x",
+        data={"device_id": "01:145038_HW"},
+    )
+    with pytest.raises(ServiceValidationError, match="not a device"):
+        await handler.async_discard_discovered_device(call)
+
+
+async def test_remove_discovered_device_rejects_child_ids(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+
+    mock_coordinator.discovery_manager = MagicMock()
+    handler = RamsesServiceHandler(mock_coordinator)
+    call = ServiceCall(
+        hass=mock_coordinator.hass,
+        domain=DOMAIN,
+        service="x",
+        data={"device_id": "02:007533_00"},
+    )
+    with pytest.raises(ServiceValidationError, match="not a device"):
+        await handler.async_remove_discovered_device(call)
