@@ -4080,6 +4080,11 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                             device_owner_choices(config_schema, device_id),
                         ),
                         ctl_id=ctl_id,
+                        # Pass the cumulative schema (already updated by
+                        # earlier accepts in this bulk run) so zone-sensor
+                        # placement sees siblings accepted moments ago
+                        # (issue 1521).
+                        existing_schema=config_schema,
                     )
                     # An accepted HGI changes pool/transport composition
                     # (_preferred_type) — try the running pool's runtime

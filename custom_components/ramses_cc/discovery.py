@@ -2353,6 +2353,7 @@ class DiscoveryManager:
         ctl_id: str | None = None,
         comment: str | None = None,
         domain_id: str | None = None,
+        existing_schema: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Generate a schema fragment for a discovered device.
 
@@ -2378,6 +2379,11 @@ class DiscoveryManager:
         :param ctl_id: Optional CTL device ID (for placing devices in a TCS).
         :param comment: Optional comment for the ``_comment`` trait.
         :param domain_id: Optional domain ID (FC=appliance_control).
+        :param existing_schema: Optional current config schema, used for
+            zone-sensor placement decisions: the first TRV of a zone takes
+            the sensor slot when it is empty (mirroring the controller's
+            own election), and a THM/RND that displaces a TRV sensor
+            rescues it into the zone actuators (issue 1521).
         :return: A dict that can be deep-merged into the global schema.
         """
         from ramses_rf.schemas import (
@@ -2424,6 +2430,28 @@ class DiscoveryManager:
             root.setdefault(SZ_TR_CLASS, likely_type_normalized)
             fragment.update(_list_comment())
             return fragment
+
+        # Helper: look up the existing zone entry in the current schema.
+        # Zone keys may be str ("03") or int (3) depending on how the
+        # schema was written, so try both forms.
+        def _existing_zone() -> dict[str, Any]:
+            if not isinstance(existing_schema, dict) or not ctl_id:
+                return {}
+            tcs_entry = existing_schema.get(ctl_id)
+            if not isinstance(tcs_entry, dict):
+                return {}
+            zones = tcs_entry.get(SZ_ZONES)
+            if not isinstance(zones, dict) or zone_index is None:
+                return {}
+            for key in (zone_index, str(zone_index)):
+                zone = zones.get(key)
+                if isinstance(zone, dict):
+                    return zone
+            try:
+                zone = zones.get(int(str(zone_index), 16))
+            except (ValueError, TypeError):
+                zone = None
+            return zone if isinstance(zone, dict) else {}
 
         # ── CTL: Temperature Control System controller ──────────────
         if likely_type_normalized == "CTL":
@@ -2521,14 +2549,73 @@ class DiscoveryManager:
                 )
             return _merge({SZ_ORPHANS_HEAT: [device_id]})
 
-        # ── TRV / THM / RND: zone sensor ───────────────────────────
-        if likely_type_normalized in ("TRV", "THM", "RND"):
+        # ── TRV: zone sensor if the slot is empty, else actuator ────
+        if likely_type_normalized == "TRV":
             if ctl_id and zone_index:
+                # The controller elects one TRV as the zone sensor; zones
+                # without any designated sensor suffer transient
+                # temperature overwrites from individual TRV reports
+                # (ramses-rf/ramses_cc#1334).  Scan data cannot know which
+                # TRV the controller elected, so the first accepted TRV
+                # takes the sensor slot as a safeguard until a real
+                # thermostat is assigned — but only when the slot is
+                # empty: scalar merge would silently overwrite a sibling
+                # (or a THM) already occupying it (issue 1521).
+                slot_key = (
+                    SZ_ACTUATORS
+                    if _existing_zone().get(SZ_SENSOR)
+                    else SZ_SENSOR
+                )
+                if slot_key == SZ_ACTUATORS:
+                    zone_entry: dict[str, Any] = {SZ_ACTUATORS: [device_id]}
+                else:
+                    zone_entry = {SZ_SENSOR: device_id}
                 return _merge(
                     {
                         ctl_id: {
                             SZ_ZONES: {
-                                zone_index: {SZ_SENSOR: device_id},
+                                zone_index: zone_entry,
+                            },
+                        },
+                    }
+                )
+            # No zone (with or without a ctl_id) — put in top-level
+            # orphans_heat.  The TCS-level ``orphans`` list is validated by
+            # ramses_rf's PARENT_RULES and only accepts BdrSwitch /
+            # OtbGateway / UfhController actuators, so a TrvActuator or
+            # Thermostat placed there raises SchemaInconsistentError at
+            # setup time (see issue 813).
+            return _merge({SZ_ORPHANS_HEAT: [device_id]})
+
+        # ── THM / RND: zone sensor (genuine sensor-only devices) ─────
+        if likely_type_normalized in ("THM", "RND"):
+            if ctl_id and zone_index:
+                # Replacing the zone sensor is deliberate user intent
+                # (e.g. swapping a thermostat).  When the displaced
+                # occupant is a TRV — placed there as a stand-in sensor —
+                # rescue it into the zone actuators rather than dropping
+                # it from the schema entirely (issue 1521).  List merge
+                # deduplicates, so a TRV already in actuators is harmless.
+                displaced = _existing_zone().get(SZ_SENSOR)
+                rescue = (
+                    [str(displaced)]
+                    if isinstance(displaced, str)
+                    # 04: is the TRV prefix — the only actuator class a
+                    # zone sensor slot can legitimately hold; thermostats
+                    # (12/22/34:) and controllers (01/03:) are dropped by
+                    # design when replaced.
+                    and displaced.startswith("04:")
+                    and displaced != device_id
+                    else []
+                )
+                zone_entry = {SZ_SENSOR: device_id}
+                if rescue:
+                    zone_entry[SZ_ACTUATORS] = rescue
+                return _merge(
+                    {
+                        ctl_id: {
+                            SZ_ZONES: {
+                                zone_index: zone_entry,
                             },
                         },
                     }
@@ -2571,6 +2658,7 @@ class DiscoveryManager:
         owner: str | None = None,
         schema_entry: dict[str, Any] | None = None,
         ctl_id: str | None = None,
+        existing_schema: dict[str, Any] | None = None,
     ) -> DiscoveredDeviceEntry:
         """Accept a discovered device — add to schema.
 
@@ -2585,6 +2673,8 @@ class DiscoveryManager:
         :param owner: Optional owner label.
         :param schema_entry: Optional schema entry override (skips auto-gen).
         :param ctl_id: Optional CTL device ID for placing devices in a TCS.
+        :param existing_schema: Optional current config schema, forwarded
+            to :meth:`generate_schema_entry` for zone-sensor placement.
         :return: The updated device entry.
         :raise ValueError: If the device is not in the discovery list.
         """
@@ -2638,6 +2728,7 @@ class DiscoveryManager:
                 ctl_id=ctl_id,
                 comment=comment,
                 domain_id=domain_id,
+                existing_schema=existing_schema,
             )
 
         self.metadata[device_id] = meta
