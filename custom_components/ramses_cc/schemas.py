@@ -94,6 +94,7 @@ from .const import (
     CONF_AUTO_NOTIFY,
     CONF_COMMANDS,
     CONF_DEV_MODE,
+    CONF_ENFORCE_SERVICE_ADMIN,
     CONF_LAST_MSG_SENSORS,
     CONF_LOST_THRESHOLD,
     CONF_MESSAGE_EVENTS,
@@ -215,6 +216,7 @@ SCH_ADVANCED_FEATURES = vol.Schema(
         vol.Optional(CONF_DEV_MODE): cv.boolean,
         vol.Optional(CONF_UNKNOWN_CODES): cv.boolean,
         vol.Optional(CONF_PASSIVE_SCAN, default=True): cv.boolean,
+        vol.Optional(CONF_ENFORCE_SERVICE_ADMIN, default=True): cv.boolean,
         vol.Optional(CONF_AUTO_NOTIFY, default=True): cv.boolean,
         vol.Optional(CONF_LOST_THRESHOLD, default=7): vol.All(
             cv.positive_int, vol.Range(min=1, max=90)

@@ -68,6 +68,7 @@ from .const import (
     CONF_ADDITIONAL_PORTS,
     CONF_ADVANCED_FEATURES,
     CONF_AUTO_NOTIFY,
+    CONF_ENFORCE_SERVICE_ADMIN,
     CONF_FRESH_START,
     CONF_GATEWAY_OFFLINE_NOTIFY,
     CONF_GATEWAY_TIMEOUT,
@@ -1733,6 +1734,15 @@ class BaseRamsesFlow:
                 default=True,
                 description={
                     "suggested_value": suggested_values.get(CONF_PASSIVE_SCAN)
+                },
+            ): selector.BooleanSelector(),
+            prob.Optional(
+                CONF_ENFORCE_SERVICE_ADMIN,
+                default=True,
+                description={
+                    "suggested_value": suggested_values.get(
+                        CONF_ENFORCE_SERVICE_ADMIN, True
+                    )
                 },
             ): selector.BooleanSelector(),
             prob.Optional(
