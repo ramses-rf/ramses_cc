@@ -72,6 +72,9 @@ SZ_DISCOVERY_SCAN_STATE: Final = "scan_state"
 CHECKPOINT_INTERVAL_MINUTES: Final[int] = 30
 LOST_DEVICE_THRESHOLD_DAYS: Final[int] = 7
 
+# Days that a silent device stays quiet after the user keeps it
+KEEP_DEVICE_DAYS: Final[int] = 7
+
 
 def _is_child_id(device_id: str) -> bool:
     """Return whether an id is a composite child id (``<parent>_<idx>``).
@@ -3100,6 +3103,38 @@ class DiscoveryManager:
 
         return new_ids
 
+    def _last_seen(self, device_id: str) -> dt | None:
+        """Return when the scan last saw a device (tz-aware), if known."""
+        for dev in self._scan.get_devices():
+            if dev.device_id != device_id:
+                continue
+            try:
+                last_seen = dt.fromisoformat(dev.last_seen)
+            except (ValueError, TypeError):
+                return None
+            # ramses_rf may store naive or tz-aware datetimes
+            if last_seen.tzinfo is None:
+                last_seen = last_seen.replace(
+                    tzinfo=dt_util.get_default_time_zone()
+                )
+            return last_seen
+        return None
+
+    def days_to_keep(self, device_id: str) -> int:
+        """Return the ``_suppress_not_seen`` days for a device that is kept.
+
+        These days count from ``last_seen``, so the days that the device
+        is already silent are added.  Without them the period would be
+        over at once.
+
+        :param device_id: The device that the user wants to keep.
+        :return: The days until the device may be reported again.
+        """
+        last_seen = self._last_seen(device_id)
+        if last_seen is None:
+            return KEEP_DEVICE_DAYS
+        return (dt_util.now() - last_seen).days + 1 + KEEP_DEVICE_DAYS
+
     def check_for_lost_devices(
         self, schema: dict[str, Any] | None = None
     ) -> list[str]:
@@ -3117,7 +3152,7 @@ class DiscoveryManager:
             (backward compatibility for callers that don't pass it).
         :return: List of device IDs that were marked as lost.
         """
-        now = dt.now()
+        now = dt_util.now()  # tz-aware (HA default timezone)
         lost_ids: list[str] = []
 
         for device_id, meta in self.metadata.items():
@@ -3142,6 +3177,10 @@ class DiscoveryManager:
                 ):
                     continue
 
+            last_seen = self._last_seen(device_id)
+            if last_seen is None:
+                continue
+
             # Respect _suppress_not_seen from schema (issue 988)
             # Accepted values: True (suppress forever) or N int (suppress
             # for N days from last_seen, then re-notify).  This mirrors
@@ -3150,61 +3189,12 @@ class DiscoveryManager:
                 schema_entry = schema.get(device_id)
                 if isinstance(schema_entry, dict):
                     suppress_val = schema_entry.get("_suppress_not_seen")
-                    suppress_forever = suppress_val is True
-                    suppress_days: int | None = None
+                    if suppress_val is True:
+                        continue
                     if isinstance(
                         suppress_val, (int, float)
-                    ) and not isinstance(suppress_val, bool):
-                        suppress_days = int(suppress_val)
-
-                    if suppress_forever or suppress_days is not None:
-                        # For int mode, check if suppress period has expired
-                        if suppress_days is not None:
-                            engine_dev_check = next(
-                                (
-                                    d
-                                    for d in self._scan.get_devices()
-                                    if d.device_id == device_id
-                                ),
-                                None,
-                            )
-                            if engine_dev_check and engine_dev_check.last_seen:
-                                try:
-                                    ls = dt.fromisoformat(
-                                        engine_dev_check.last_seen
-                                    )
-                                    if ls.tzinfo is None:
-                                        ls = ls.replace(
-                                            tzinfo=dt_util.get_default_time_zone()
-                                        )
-                                    suppress_threshold = now - td(
-                                        days=suppress_days
-                                    )
-                                    if ls < suppress_threshold:
-                                        # Suppress expired — allow lost check
-                                        pass
-                                    else:
-                                        continue
-                                except (ValueError, TypeError):
-                                    pass
-                        else:
-                            continue
-
-            engine_dev = next(
-                (
-                    d
-                    for d in self._scan.get_devices()
-                    if d.device_id == device_id
-                ),
-                None,
-            )
-            if engine_dev is None or not engine_dev.last_seen:
-                continue
-
-            try:
-                last_seen = dt.fromisoformat(engine_dev.last_seen)
-            except (ValueError, TypeError):
-                continue
+                    ) and last_seen >= now - td(days=int(suppress_val)):
+                        continue
 
             days_since = (now - last_seen).days
             if days_since >= self._lost_threshold_days:

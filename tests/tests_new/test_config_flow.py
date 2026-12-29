@@ -8,13 +8,14 @@ import copy
 import json
 import logging
 from collections.abc import Callable, Iterator
-from datetime import timedelta as td
+from datetime import datetime as dt, timedelta as td
 from importlib.metadata import version
 from typing import Any, cast
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import probatio as prob
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components import usb
 from homeassistant.components.usb.models import USBDevice
 from homeassistant.config_entries import (
@@ -32,6 +33,7 @@ from pytest_homeassistant.common import (  # type: ignore[import-untyped]
     MockConfigEntry,
 )
 
+from custom_components.ramses_cc import discovery
 from custom_components.ramses_cc.config_flow import (
     CONF_HA_MQTT_MISSING,
     CONF_HA_MQTT_NOT_READY,
@@ -77,6 +79,7 @@ from custom_components.ramses_cc.const import (
 )
 from custom_components.ramses_cc.zigbee import build_zigbee_url
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
+from ramses_rf.discovery_scan import DiscoveredDevice
 from ramses_tx.schemas import (
     SZ_ENFORCE_KNOWN_LIST,
     SZ_KNOWN_LIST,
@@ -4815,6 +4818,7 @@ async def test_review_device_health_keep_suppresses_reload(
     mock_coord.discovery_manager.get_orphaned_devices.return_value = []
     mock_coord.discovery_manager.get_weak_signal_devices.return_value = []
     mock_coord.discovery_manager.metadata = {"04:056053": mock_meta}
+    mock_coord.discovery_manager.days_to_keep.return_value = 18
     mock_coord.async_save_client_state = AsyncMock()
     mock_coord.suppress_reload = 0
     mock_coord.options = dict(config_entry.options)
@@ -4843,8 +4847,84 @@ async def test_review_device_health_keep_suppresses_reload(
     # coordinator picked up the new options directly.
     assert mock_coord.suppress_reload == 1
     assert (
-        mock_coord.options[CONF_SCHEMA]["04:056053"]["_suppress_not_seen"] == 7
+        mock_coord.options[CONF_SCHEMA]["04:056053"]["_suppress_not_seen"]
+        == 18
     )
+
+
+@pytest.mark.parametrize("kind", ["lost", "orphaned"])
+async def test_review_device_health_keep_holds(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, kind: str
+) -> None:
+    """A device that the user keeps is not reported again the next day."""
+    # Arrange: a device that is silent for 10 days
+    device_id = "04:056053"
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            SZ_SERIAL_PORT: {SZ_PORT_NAME: "/dev/ttyUSB0"},
+            CONF_SCHEMA: {
+                SZ_OWNER: "me",
+                device_id: {SZ_TR_OWNER: "me", SZ_TR_CLASS: "TRV"},
+            },
+        },
+    )
+    config_entry.add_to_hass(hass)
+
+    last_seen = (dt.now() - td(days=10)).isoformat()
+    scan = MagicMock()
+    scan.get_devices.return_value = [
+        DiscoveredDevice(
+            device_id=device_id,
+            first_seen=last_seen,
+            last_seen=last_seen,
+            likely_type="TRV",
+        )
+    ]
+    manager = discovery.DiscoveryManager(hass, scan, auto_notify=False)
+    if kind == "lost":  # only an accepted device can be lost
+        manager.metadata[device_id] = discovery.DeviceMetadata(
+            status=discovery.DiscoveryStatus.ACCEPTED, enabled=True
+        )
+
+    mock_coord = MagicMock()
+    mock_coord.client = None
+    mock_coord.discovery_manager = manager
+    mock_coord.async_save_client_state = AsyncMock()
+    mock_coord.suppress_reload = 0
+    mock_coord.options = dict(config_entry.options)
+    config_entry.runtime_data = mock_coord
+
+    async def open_page() -> dict[str, Any]:
+        result = await hass.config_entries.options.async_init(
+            config_entry.entry_id
+        )
+        return cast(
+            dict[str, Any],
+            await hass.config_entries.options.async_configure(
+                result["flow_id"],
+                user_input={"next_step_id": "review_device_health"},
+            ),
+        )
+
+    # Act: keep the device
+    result = await open_page()
+    assert f"{kind}_{device_id}" in result["data_schema"].schema
+    result = cast(
+        dict[str, Any],
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={f"{kind}_{device_id}": "keep"}
+        ),
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+
+    # Assert: a day later the page and both checks have nothing to report
+    freezer.tick(td(days=1))
+    result = await open_page()
+    assert not result["data_schema"]
+    schema = config_entry.options[CONF_SCHEMA]
+    assert manager.check_orphaned_devices(schema) == 0
+    assert manager.check_for_lost_devices(schema) == []
 
 
 async def test_review_device_health_remove_calls_service(
