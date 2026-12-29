@@ -49,6 +49,7 @@ from custom_components.ramses_cc.const import (
     SZ_ENFORCE_KNOWN_LIST,
     SZ_OWNER,
     SZ_REMOTES,
+    SZ_REMOVED_CHILDREN,
     SZ_TR_CLASS,
     SZ_TR_COMMANDS,
     SZ_TR_OWNER,
@@ -12132,6 +12133,91 @@ async def test_discover_new_entities_owner_gate(
     assert "01:123456" in dispatched_ids  # accepted CTL → system entities
     assert "04:000001" not in dispatched_ids  # foreign _owner
     assert "04:123456" not in dispatched_ids  # not in schema
+
+
+async def test_discover_new_entities_skips_removed_children(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """Persisted child tombstones must suppress recreated runtime children."""
+    assert mock_coordinator.client is not None
+
+    mock_coordinator.options[CONF_SCHEMA] = {
+        SZ_OWNER: "me",
+        SZ_REMOVED_CHILDREN: [
+            "01:123456_01",
+            "01:123456_HW",
+            "02:123456_00",
+        ],
+        "01:123456": {SZ_TR_OWNER: "me"},
+        "02:123456": {SZ_TR_OWNER: "me"},
+    }
+
+    mock_system = MagicMock(spec=Evohome)
+    mock_system.id = "01:123456"
+    mock_system.state_store = MagicMock()
+    cast(Any, mock_system.state_store)._msg_value_code = AsyncMock(
+        return_value=None
+    )
+
+    removed_zone = MagicMock()
+    removed_zone.id = "01:123456_01"
+    kept_zone = MagicMock()
+    kept_zone.id = "01:123456_02"
+    mock_system.zones = [removed_zone, kept_zone]
+
+    removed_dhw = MagicMock()
+    removed_dhw.id = "01:123456_HW"
+    mock_system.dhw = removed_dhw
+
+    mock_ufc = MagicMock(spec=UfhController)
+    mock_ufc.id = "02:123456"
+    removed_circuit = MagicMock(spec=UfhCircuit)
+    removed_circuit.id = "02:123456_00"
+    kept_circuit = MagicMock(spec=UfhCircuit)
+    kept_circuit.id = "02:123456_01"
+    mock_ufc.circuits = [removed_circuit, kept_circuit]
+
+    # Pre-populate the coordinator as if the children existed before the
+    # removal.  Tombstones must purge these stale objects too: otherwise the
+    # periodic registry refresh can recreate the deleted device entries.
+    mock_coordinator.zones = [removed_zone]
+    mock_coordinator._dhws = [removed_dhw]
+    mock_coordinator._circuits = [removed_circuit]
+
+    cast(Any, mock_coordinator.client.device_registry).systems = [mock_system]
+    cast(Any, mock_coordinator.client.device_registry).devices = [mock_ufc]
+    cast(Any, mock_coordinator.client).get_state = MagicMock(
+        return_value=({}, {})
+    )
+
+    with (
+        patch.object(mock_coordinator, "_async_setup_platform", AsyncMock()),
+        patch(
+            "custom_components.ramses_cc.coordinator.async_dispatcher_send"
+        ) as mock_dispatch,
+        patch.object(
+            mock_coordinator.fan_handler,
+            "async_setup_fan_device",
+            AsyncMock(),
+        ),
+        patch.object(mock_coordinator, "_async_update_device", AsyncMock()),
+    ):
+        await mock_coordinator.discover_new_entities()
+
+    dispatched_ids = {
+        str(getattr(d, "id", ""))
+        for c in cast(Any, mock_dispatch).call_args_list
+        for d in c[0][2]
+    }
+    assert "01:123456_01" not in dispatched_ids
+    assert "01:123456_HW" not in dispatched_ids
+    assert "02:123456_00" not in dispatched_ids
+    assert "01:123456_02" in dispatched_ids
+    assert "02:123456_01" in dispatched_ids
+
+    assert [z.id for z in mock_coordinator.zones] == ["01:123456_02"]
+    assert mock_coordinator._dhws == []
+    assert [c.id for c in mock_coordinator._circuits] == ["02:123456_01"]
 
 
 async def test_report_schema_orphans(

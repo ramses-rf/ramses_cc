@@ -15,6 +15,7 @@ from custom_components.ramses_cc.const import (
     SZ_CLIENT_STATE,
     SZ_PACKETS,
     SZ_REMOTES,
+    SZ_REMOVED_CHILDREN,
     SZ_SCHEMA,
     SZ_TR_COMMANDS,
 )
@@ -471,6 +472,57 @@ async def test_save_client_state_filters_removed_children_from_cache(
         CONF_SCHEMA: config_schema,
     }
     mock_coordinator.removed_devices = {"01:123456_04", "01:123456_HW"}
+    mock_save = AsyncMock()
+    mock_coordinator.store.async_save = mock_save
+    cast(MagicMock, mock_coordinator.client.get_state).return_value = (
+        learned_schema,
+        {},
+    )
+
+    with patch(
+        "custom_components.ramses_cc.coordinator.sync_learned_topology",
+        return_value=None,
+    ):
+        await mock_coordinator.async_save_client_state()
+
+    saved_schema = mock_save.await_args.args[0]
+    assert "03" in saved_schema["01:123456"][SZ_ZONES]
+    assert "04" not in saved_schema["01:123456"][SZ_ZONES]
+    assert SZ_DHW_SYSTEM not in saved_schema["01:123456"]
+
+
+async def test_save_client_state_filters_persisted_removed_children(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    """Persistent child tombstones must filter the cache after restart."""
+    from ramses_rf.const import SZ_ZONES
+    from ramses_rf.schemas import SZ_DHW_SYSTEM
+
+    assert mock_coordinator.client is not None
+    config_schema = {
+        SZ_REMOVED_CHILDREN: ["01:123456_04", "01:123456_HW"],
+        "01:123456": {
+            SZ_ZONES: {"03": {"actuators": ["04:000003"]}},
+        },
+        "04:000003": {},
+        "04:000004": {},
+        "07:000001": {},
+    }
+    learned_schema = {
+        **config_schema,
+        "01:123456": {
+            SZ_ZONES: {
+                "03": {"actuators": ["04:000003"]},
+                "04": {"actuators": ["04:000004"]},
+            },
+            SZ_DHW_SYSTEM: {"sensor": "07:000001"},
+        },
+    }
+    mock_coordinator.entry.options = {
+        **mock_coordinator.entry.options,
+        CONF_SCHEMA: config_schema,
+    }
+    mock_coordinator.removed_devices = set()  # empty after a restart
     mock_save = AsyncMock()
     mock_coordinator.store.async_save = mock_save
     cast(MagicMock, mock_coordinator.client.get_state).return_value = (

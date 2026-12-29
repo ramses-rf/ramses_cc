@@ -165,6 +165,7 @@ from .schemas import (
     eligible_devices,
     merge_schemas,
     remove_device_from_schema,
+    removed_child_ids,
     strip_and_orchestrate,
     sync_learned_topology,
 )
@@ -5116,11 +5117,18 @@ class RamsesCoordinator(DataUpdateCoordinator):
                     except (ValueError, KeyError):
                         pass  # corrupt scan_state, leave as-is
 
-        # Keep runtime removal tombstones out of the persistent cache.
-        # This includes composite zone/DHW/circuit IDs that top-level
-        # SSOT filtering cannot identify after restart.
-        if self.removed_devices and isinstance(schema, dict):
-            for device_id in sorted(self.removed_devices):
+        # Keep removal tombstones out of the persistent cache.  This
+        # includes composite zone/DHW/circuit IDs that top-level SSOT
+        # filtering cannot identify after restart.  Runtime tombstones are
+        # empty after a restart, so also apply the persisted tombstones
+        # from the config schema.
+        removed_device_ids = set(self.removed_devices)
+        for options in (self.options, self.entry.options):
+            config_schema = options.get(CONF_SCHEMA)
+            if isinstance(config_schema, dict):
+                removed_device_ids.update(removed_child_ids(config_schema))
+        if removed_device_ids and isinstance(schema, dict):
+            for device_id in sorted(removed_device_ids):
                 schema = remove_device_from_schema(schema, device_id)
                 schema.pop(device_id, None)
                 if schema.get(SZ_MAIN_TCS) == device_id:
@@ -5732,6 +5740,28 @@ class RamsesCoordinator(DataUpdateCoordinator):
             if isinstance(_schema, dict) and _schema
             else None
         )
+        removed_children = (
+            removed_child_ids(_schema) if isinstance(_schema, dict) else set()
+        )
+        if removed_children:
+            # find_new_entities() deliberately preserves objects that vanish
+            # from the current snapshot, but a removal tombstone is explicit:
+            # stale child objects must not trigger registry refreshes later.
+            self.zones = [
+                z
+                for z in self.zones
+                if str(z.id).upper() not in removed_children
+            ]
+            self._dhws = [
+                d
+                for d in self._dhws
+                if str(d.id).upper() not in removed_children
+            ]
+            self._circuits = [
+                c
+                for c in self._circuits
+                if str(c.id).upper() not in removed_children
+            ]
 
         # Devices removed from the schema by hand keep their HA registry
         # entries and entities — flag them for review instead of tearing
@@ -5828,11 +5858,16 @@ class RamsesCoordinator(DataUpdateCoordinator):
             for s in current_systems
             if isinstance(s, Evohome)
             for z in s.zones
+            if str(z.id).upper() not in removed_children
         ]
         self.zones, new_zones = find_new_entities(self.zones, current_zones)
 
         current_dhws: list[DhwZone] = [
-            s.dhw for s in current_systems if isinstance(s, Evohome) and s.dhw
+            s.dhw
+            for s in current_systems
+            if isinstance(s, Evohome)
+            and s.dhw
+            and str(s.dhw.id).upper() not in removed_children
         ]
         self._dhws, new_dhws = find_new_entities(self._dhws, current_dhws)
 
@@ -5845,6 +5880,7 @@ class RamsesCoordinator(DataUpdateCoordinator):
             for d in current_devices
             if isinstance(d, UfhController)
             for circuit in d.circuits
+            if str(circuit.id).upper() not in removed_children
         ]
         self._circuits, new_circuits = find_new_entities(
             self._circuits, current_circuits
