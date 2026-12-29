@@ -5151,7 +5151,7 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                         device_id
                     )
                     if meta:
-                        meta.status = DiscoveryStatus.ACCEPTED
+                        meta.set_status(DiscoveryStatus.ACCEPTED)
                         meta.orphaned = None
                     # Mark in schema to suppress future notifications
                     # Default: 7 days (then re-notify if still not seen).

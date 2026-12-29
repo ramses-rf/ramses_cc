@@ -107,7 +107,10 @@ class DeviceMetadata:
     enabled: bool = False
     faked: bool = False
     owner: str | None = None
-    accepted_at: str | None = None
+    # ISO timestamp of the last status change; ``status`` says what it was
+    # changed to.  None until the status of the device changes for the
+    # first time.  Replaces ``accepted_at``.  Issue 1518.
+    last_changed: str | None = None
     schema_entry: dict[str, Any] | None = None
     # Set when the scan engine's likely_type differs from the schema's
     # _class.  Cleared when the mismatch is resolved (user updates _class
@@ -165,6 +168,17 @@ class DeviceMetadata:
     scan_zone_index: str | None = None
     scan_bound_to: str | None = None
 
+    def set_status(self, status: DiscoveryStatus) -> None:
+        """Change the status and keep the time of the change.
+
+        The time is written like ``last_seen`` of the scan engine (local
+        time without an offset), so that the two can be compared.
+
+        :param status: The new discovery status.
+        """
+        self.status = status
+        self.last_changed = dt.now().isoformat()
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize to dict for JSON storage."""
         return {
@@ -172,7 +186,7 @@ class DeviceMetadata:
             "enabled": self.enabled,
             "faked": self.faked,
             "owner": self.owner,
-            "accepted_at": self.accepted_at,
+            "last_changed": self.last_changed,
             "schema_entry": self.schema_entry,
             "class_mismatch": self.class_mismatch,
             "class_mismatch_dismissed": self.class_mismatch_dismissed,
@@ -201,7 +215,8 @@ class DeviceMetadata:
             enabled=data.get("enabled", False),
             faked=data.get("faked", False),
             owner=data.get("owner"),
-            accepted_at=data.get("accepted_at"),
+            # Stored as ``accepted_at`` before issue 1518.
+            last_changed=data.get("last_changed", data.get("accepted_at")),
             schema_entry=data.get("schema_entry"),
             class_mismatch=data.get("class_mismatch"),
             class_mismatch_dismissed=data.get(
@@ -739,7 +754,7 @@ class DiscoveryManager:
             # they should not appear in the discovery UI at all.
             if device_id in self._foreign_device_ids:
                 if meta.status != DiscoveryStatus.REMOVED:
-                    meta.status = DiscoveryStatus.REMOVED
+                    meta.set_status(DiscoveryStatus.REMOVED)
                     meta.enabled = False
                     self.metadata[device_id] = meta
                     self._notified.discard(device_id)
@@ -757,7 +772,7 @@ class DiscoveryManager:
                 device_id not in schema_device_ids
                 and meta.status == DiscoveryStatus.ACCEPTED
             ):
-                meta.status = DiscoveryStatus.REMOVED
+                meta.set_status(DiscoveryStatus.REMOVED)
                 meta.enabled = False
                 self.metadata[device_id] = meta
                 self._notified.discard(device_id)
@@ -783,7 +798,7 @@ class DiscoveryManager:
                 # forever.  Foreign-owner devices never reach here (they
                 # are forced to REMOVED above); _skipped entries and
                 # ownerless HGI candidates stay deferred as before.
-                meta.status = DiscoveryStatus.ACCEPTED
+                meta.set_status(DiscoveryStatus.ACCEPTED)
                 meta.enabled = True
                 self.metadata[device_id] = meta
                 _LOGGER.info(
@@ -826,7 +841,7 @@ class DiscoveryManager:
                         device_id,
                     )
                 else:
-                    meta.status = DiscoveryStatus.ACCEPTED
+                    meta.set_status(DiscoveryStatus.ACCEPTED)
                     meta.enabled = True
                     self.metadata[device_id] = meta
                     _LOGGER.info(
@@ -841,7 +856,7 @@ class DiscoveryManager:
                 # Device was previously accepted but is now _skipped in
                 # the schema — reset to NEW so it reappears in review
                 # when the user removes _skipped (issue 1136).
-                meta.status = DiscoveryStatus.NEW
+                meta.set_status(DiscoveryStatus.NEW)
                 meta.enabled = False
                 self._notified.discard(device_id)
                 self.metadata[device_id] = meta
@@ -855,7 +870,7 @@ class DiscoveryManager:
                 # not remote devices.  Clear any stale LOST status that
                 # may have been set before the HGI-skip was added to
                 # check_for_lost_devices / check_communication_quality.
-                meta.status = DiscoveryStatus.ACCEPTED
+                meta.set_status(DiscoveryStatus.ACCEPTED)
                 self.metadata[device_id] = meta
                 _LOGGER.info(
                     "DiscoveryManager: HGI %s had stale LOST status, "
@@ -1775,7 +1790,7 @@ class DiscoveryManager:
             if quality.best_rssi is not None:
                 existing = self.metadata.get(device_id)
                 if existing and existing.status == DiscoveryStatus.LOST:
-                    existing.status = DiscoveryStatus.ACCEPTED
+                    existing.set_status(DiscoveryStatus.ACCEPTED)
                     self.metadata[device_id] = existing
                     _LOGGER.info(
                         "DiscoveryManager: %s was LOST but is now "
@@ -2685,9 +2700,8 @@ class DiscoveryManager:
             raise ValueError(f"Device {device_id} not in discovery list")
 
         meta = self.metadata.get(device_id, DeviceMetadata())
-        meta.status = DiscoveryStatus.ACCEPTED
+        meta.set_status(DiscoveryStatus.ACCEPTED)
         meta.enabled = True
-        meta.accepted_at = dt.now().isoformat()
         if owner is not None:
             meta.owner = owner
 
@@ -2798,7 +2812,7 @@ class DiscoveryManager:
             raise ValueError(f"Device {device_id} not in discovery list")
 
         meta = self.metadata.get(device_id, DeviceMetadata())
-        meta.status = DiscoveryStatus.DISCARDED
+        meta.set_status(DiscoveryStatus.DISCARDED)
         meta.enabled = False
         self.metadata[device_id] = meta
 
@@ -2823,7 +2837,7 @@ class DiscoveryManager:
             raise ValueError(f"Device {device_id} not in discovery list")
 
         meta = self.metadata.get(device_id, DeviceMetadata())
-        meta.status = DiscoveryStatus.REMOVED
+        meta.set_status(DiscoveryStatus.REMOVED)
         meta.enabled = False
         self.metadata[device_id] = meta
         # Clear from notified so it can be re-discovered if still present
@@ -2921,7 +2935,7 @@ class DiscoveryManager:
             enabled=True,
             faked=True,
             owner=alias,
-            accepted_at=dt.now().isoformat(),
+            last_changed=dt.now().isoformat(),
             schema_entry=fragment,
         )
         self.metadata[device_id] = meta
@@ -2995,7 +3009,7 @@ class DiscoveryManager:
                     "has no _owner — re-flagging for review (issue 1119)",
                     dev_id,
                 )
-                meta.status = DiscoveryStatus.NEW
+                meta.set_status(DiscoveryStatus.NEW)
                 self.metadata[dev_id] = meta
                 new_ids.append(dev_id)
 
@@ -3069,7 +3083,7 @@ class DiscoveryManager:
                     " _owner in schema — re-flagging for review (issue 1119)",
                     device_id,
                 )
-                meta.status = DiscoveryStatus.NEW
+                meta.set_status(DiscoveryStatus.NEW)
                 self.metadata[device_id] = meta
                 new_ids.append(device_id)
             elif (
@@ -3081,7 +3095,7 @@ class DiscoveryManager:
                 # present).  The device stays NEW afterwards — only a
                 # previously-ACCEPTED device can be marked REMOVED again
                 # — so this notification fires at most once per removal.
-                meta.status = DiscoveryStatus.NEW
+                meta.set_status(DiscoveryStatus.NEW)
                 self.metadata[device_id] = meta
                 new_ids.append(device_id)
 
@@ -3208,7 +3222,7 @@ class DiscoveryManager:
 
             days_since = (now - last_seen).days
             if days_since >= self._lost_threshold_days:
-                meta.status = DiscoveryStatus.LOST
+                meta.set_status(DiscoveryStatus.LOST)
                 lost_ids.append(device_id)
                 _LOGGER.warning(
                     "DiscoveryManager: device %s marked lost (not seen "
