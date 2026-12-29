@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime as dt, timedelta as td
 from decimal import Decimal
 from types import UnionType
-from typing import Any, Final, Protocol, runtime_checkable
+from typing import Any, ClassVar, Final, Protocol, runtime_checkable
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -267,6 +267,7 @@ class RamsesSensor(RamsesEntity, SensorEntity):
     """Representation of a generic sensor."""
 
     entity_description: RamsesSensorEntityDescription
+    _retain_last_known_value: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -332,6 +333,8 @@ class RamsesSensor(RamsesEntity, SensorEntity):
             else:
                 self._last_known_value = value
 
+        if value is None and not self._retain_last_known_value:
+            return None
         return self._last_known_value
 
     @property
@@ -475,6 +478,17 @@ class RamsesSensor(RamsesEntity, SensorEntity):
         self.async_write_ha_state()
 
 
+class RamsesNoCacheSensor(RamsesSensor):
+    """Sensor that exposes explicitly unknown values as unknown.
+
+    Most sensors retain their last value across telemetry jitter.  Some
+    values instead have protocol-level unknown markers; once those are
+    ingested, retaining the previous measurement would be misleading.
+    """
+
+    _retain_last_known_value: ClassVar[bool] = False
+
+
 class RamsesLastMessageSensor(RamsesSensor):
     """Sensor showing the last message sent by the device.
 
@@ -575,7 +589,7 @@ class RamsesDeviceModelSensor(RamsesSensor):
         return attrs
 
 
-class RamsesFilterSensor(RamsesSensor):
+class RamsesFilterSensor(RamsesNoCacheSensor):
     """Filter-remaining sensor that raises a notification when due.
 
     The FAN's ``hvac_state`` carries ``filter_remaining_days`` /
@@ -1028,6 +1042,7 @@ SENSOR_DESCRIPTIONS: tuple[RamsesSensorEntityDescription, ...] = (
     RamsesSensorEntityDescription(
         key=SZ_FILTER_REMAINING_PERCENT,
         ramses_rf_attr=SZ_FILTER_REMAINING_PERCENT,
+        ramses_cc_class=RamsesNoCacheSensor,
         name="Filter remaining (%)",
         native_unit_of_measurement=PERCENTAGE,
         poll_codes=[Code._10D0],

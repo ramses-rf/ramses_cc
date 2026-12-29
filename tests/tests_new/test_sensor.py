@@ -43,6 +43,8 @@ from ramses_rf.const import (
     SZ_COOLING_DEMAND,
     SZ_FAN_MODE,
     SZ_FAN_RATE,
+    SZ_FILTER_REMAINING,
+    SZ_FILTER_REMAINING_PERCENT,
     SZ_HEAT_DEMAND,
     SZ_PUMP_RELAY_STATE,
     SZ_SETPOINT,
@@ -1150,6 +1152,46 @@ async def test_last_msg_registry_reenabled_when_option_on(
 
 class TestRamsesFilterSensor:
     """Filter-change notification for the filter-remaining sensor."""
+
+    def test_days_value_does_not_reuse_stale_zero(
+        self, mock_coordinator: MagicMock
+    ) -> None:
+        """An explicitly unknown days value is shown as unknown."""
+        desc = next(
+            desc
+            for desc in SENSOR_DESCRIPTIONS
+            if desc.key == SZ_FILTER_REMAINING
+        )
+        device = MagicMock()
+        device.id = "32:153289"
+        device.filter_remaining = 0
+        sensor = RamsesFilterSensor(mock_coordinator, device, desc)
+
+        assert sensor.native_value == 0
+
+        device.filter_remaining = None
+
+        assert sensor.native_value is None
+
+    def test_percent_value_does_not_reuse_stale_zero(
+        self, mock_coordinator: MagicMock
+    ) -> None:
+        """An explicitly unknown percent value is shown as unknown."""
+        desc = next(
+            desc
+            for desc in SENSOR_DESCRIPTIONS
+            if desc.key == SZ_FILTER_REMAINING_PERCENT
+        )
+        device = MagicMock()
+        device.id = "32:153289"
+        device.filter_remaining_percent = 0.0
+        sensor = desc.ramses_cc_class(mock_coordinator, device, desc)
+
+        assert sensor.native_value == 0
+
+        device.filter_remaining_percent = None
+
+        assert sensor.native_value is None
 
     def _make_sensor(
         self, days: int | None, pct: int | None
