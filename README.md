@@ -67,6 +67,8 @@ See detailed installation steps in the ramses_cc Wiki > [Installation](https://g
 4. Complete the config flow — the integration will start a passive scan to discover devices.
 5. See the [wiki](https://github.com/ramses-rf/ramses_cc/wiki) for detailed configuration of the system schema.
 
+For a dashboard-based configuration UI and additional HVAC utilities, install the optional [ramses_extras](https://github.com/wimpie70/ramses_extras) from the HA Marketplace after you verified basic Ramses RF is up and running.
+
 ### Installation Parameters
 
 | Parameter | Type | Required | Description |
