@@ -15,6 +15,7 @@ from custom_components.ramses_cc.const import (
     CONF_SCHEMA,
     SZ_DEVICE_COMMENTS,
     SZ_OWNER,
+    SZ_REMOVED_CHILDREN,
     SZ_TR_BOUND,
     SZ_TR_COMMANDS,
     SZ_TR_DISABLED,
@@ -144,6 +145,41 @@ def test_merge_schemas_drops_removed_devices() -> None:
     # 37:154519 is NOT in config → dropped (not resurrected from cache)
     assert "37:154519" not in result
     assert "37:154519" not in result.get("orphans_hvac", [])
+
+
+def test_merge_schemas_drops_tombstoned_zone_child() -> None:
+    """A removed zone child must not be restored from the cached schema."""
+    config: dict[str, Any] = {
+        SZ_OWNER: "me",
+        SZ_MAIN_TCS: "01:162033",
+        SZ_REMOVED_CHILDREN: ["01:162033_01"],
+        "01:162033": {
+            SZ_ZONES: {"02": {SZ_ACTUATORS: ["04:000002"]}},
+        },
+        "04:000002": {SZ_TR_OWNER: "me"},
+    }
+    cached: dict[str, Any] = {
+        SZ_OWNER: "me",
+        SZ_MAIN_TCS: "01:162033",
+        "01:162033": {
+            SZ_ZONES: {
+                "01": {
+                    SZ_SENSOR: "04:000001",
+                    SZ_ACTUATORS: ["04:000001"],
+                },
+                "02": {SZ_ACTUATORS: ["04:000002"]},
+            },
+        },
+        "04:000001": {SZ_TR_OWNER: "me"},
+        "04:000002": {SZ_TR_OWNER: "me"},
+    }
+
+    result = merge_schemas(config, cached, schema_is_ssot=True)
+
+    assert result is not None
+    zones = result["01:162033"][SZ_ZONES]
+    assert "01" not in zones
+    assert "02" in zones
 
 
 def test_merge_schemas_fully_wiped() -> None:

@@ -140,6 +140,29 @@ _COMPOSITE_CHILD_KEY_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 
+def removed_child_ids(schema: _SchemaT) -> set[str]:
+    """Return the normalized composite child IDs tombstoned in a schema.
+
+    ``remove_device`` persists zone, DHW-zone and UFH-circuit tombstones
+    in ``removed_children`` so they survive restarts.  Runtime objects use
+    canonical uppercase IDs, so normalize the persisted values before
+    comparing or applying them.
+
+    :param schema: The schema dict to inspect.
+    :return: A set of uppercase composite child IDs, or an empty set when
+        no valid tombstones are present.
+    """
+    removed_children = schema.get(SZ_REMOVED_CHILDREN)
+    if not isinstance(removed_children, list):
+        return set()
+    return {
+        child_id.upper()
+        for child_id in removed_children
+        if isinstance(child_id, str)
+        and _COMPOSITE_CHILD_KEY_RE.match(child_id)
+    }
+
+
 def drop_invalid_composite_keys(
     schema: _SchemaT,
 ) -> tuple[_SchemaT, list[str]]:
@@ -733,6 +756,13 @@ def merge_schemas(
     if type(config_schema) is not dict or type(cached_schema) is not dict:
         _LOGGER.warning("merge_schemas: non-dict input, skipping merge")
         return None
+
+    # Explicit child-removal tombstones are authoritative in both directions:
+    # drop them from the config schema (defensive consistency) and from the
+    # cached schema before any merge logic can resurrect them after restart.
+    for child_id in sorted(removed_child_ids(config_schema)):
+        config_schema = remove_device_from_schema(config_schema, child_id)
+        cached_schema = remove_device_from_schema(cached_schema, child_id)
 
     # Build a set of device IDs that the config schema says should exist.
     # This is the authoritative list — the cache cannot add devices that
@@ -1769,9 +1799,7 @@ def sync_learned_topology(
     # ids like ``<tcs>_<zone_idx>`` the user deleted via remove_device.
     # Stored in the config schema itself so they survive restarts and are
     # available before any post-reload sync runs (issue 1345).
-    removed_children = config_schema.get(SZ_REMOVED_CHILDREN)
-    if isinstance(removed_children, list):
-        _removed |= {str(c) for c in removed_children}
+    _removed |= removed_child_ids(config_schema)
     # Deferred (_skipped) devices not already placed in an active role
     # must not be auto-placed either (issues 1136, 1353).
     for dev_id, dev_entry in new_schema.items():
