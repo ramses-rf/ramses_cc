@@ -5076,7 +5076,9 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
             coordinator.discovery_manager.check_orphaned_devices(
                 config_schema_check
             )
-            coordinator.discovery_manager.check_for_lost_devices()
+            coordinator.discovery_manager.check_for_lost_devices(
+                config_schema_check
+            )
             coordinator.discovery_manager.check_communication_quality(
                 config_schema_check,
                 devices=(coordinator.devices if coordinator.client else None),
@@ -5154,12 +5156,16 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                         meta.status = DiscoveryStatus.ACCEPTED
                         meta.orphaned = None
                     # Mark in schema to suppress future notifications
-                    # Default: 7 days (then re-notify if still not seen).
+                    # Default: 7 more days (then re-notify if still not seen).
                     # User can set True (forever) or a different number
                     # of days manually in the schema.
                     dev_entry = config_schema.get(device_id)
                     if isinstance(dev_entry, dict):
-                        dev_entry["_suppress_not_seen"] = 7
+                        dev_entry["_suppress_not_seen"] = (
+                            coordinator.discovery_manager.days_to_keep(
+                                device_id
+                            )
+                        )
                         config_schema[device_id] = dev_entry
 
             for entry in orphaned_only:
@@ -5197,7 +5203,11 @@ class RamsesOptionsFlowHandler(BaseRamsesFlow, OptionsFlow):
                         meta.orphaned = None
                     dev_entry = config_schema.get(device_id)
                     if isinstance(dev_entry, dict):
-                        dev_entry["_suppress_not_seen"] = 7
+                        dev_entry["_suppress_not_seen"] = (
+                            coordinator.discovery_manager.days_to_keep(
+                                device_id
+                            )
+                        )
                         config_schema[device_id] = dev_entry
 
             for entry in weak_only:

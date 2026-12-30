@@ -12,9 +12,11 @@ Tests verify:
 from __future__ import annotations
 
 from datetime import UTC, datetime as dt, timedelta as td
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 
 from custom_components.ramses_cc.discovery import (
     DeviceMetadata,
@@ -22,6 +24,8 @@ from custom_components.ramses_cc.discovery import (
     DiscoveryStatus,
 )
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
+from ramses_rf.models.state_signal import compute_quality
+from ramses_tx.rssi_tracker import RssiTracker
 
 # ramses_rf.discovery_scan is a runtime dependency of the passive scan
 # feature (discovery.py imports DiscoveredDevice at runtime).  If the
@@ -4723,6 +4727,154 @@ class TestClassMismatchPersistentDebug:
             assert count == 1
             # Debug should be called for persistent mismatch
             assert mock_logger.debug.called
+
+
+class TestKeepSilentDevice:
+    """Tests for how long a silent device that the user keeps is quiet."""
+
+    DEVICE_ID = "04:056053"
+
+    def _manager(
+        self, last_seen: str, *, lost_threshold_days: int = 7
+    ) -> DiscoveryManager:
+        """Return a manager with one accepted device, next to a new one."""
+        scan = make_mock_scan(
+            [
+                make_discovered_device(
+                    "04:111111", last_seen=dt.now().isoformat()
+                ),
+                make_discovered_device(self.DEVICE_ID, last_seen=last_seen),
+            ]
+        )
+        manager = DiscoveryManager(
+            make_mock_hass(),
+            scan,
+            auto_notify=False,
+            lost_threshold_days=lost_threshold_days,
+        )
+        manager.metadata[self.DEVICE_ID] = DeviceMetadata(
+            status=DiscoveryStatus.ACCEPTED, enabled=True
+        )
+        return manager
+
+    @pytest.mark.parametrize("has_tz", [False, True])
+    @pytest.mark.parametrize(
+        ("suppress", "is_lost"),
+        [(None, True), (5, True), (14, False), (30, False), (True, False)],
+    )
+    def test_lost_check_respects_days(
+        self, suppress: int | bool | None, is_lost: bool, has_tz: bool
+    ) -> None:
+        """A number of days counts from last_seen, with or without a tz."""
+        # Arrange: silent for 10 days
+        now = dt.now(UTC if has_tz else None)
+        manager = self._manager((now - td(days=10)).isoformat())
+        schema = {self.DEVICE_ID: {"_suppress_not_seen": suppress}}
+
+        # Act
+        lost = manager.check_for_lost_devices(schema)
+
+        # Assert
+        assert lost == ([self.DEVICE_ID] if is_lost else [])
+
+    @pytest.mark.parametrize(
+        ("silent_days", "threshold"), [(7, 7), (10, 7), (100, 7), (40, 30)]
+    )
+    def test_days_to_keep_lasts_a_week(
+        self,
+        freezer: FrozenDateTimeFactory,
+        silent_days: int,
+        threshold: int,
+    ) -> None:
+        """A kept device is quiet for a week, then it is reported again."""
+        # Arrange: some hours more than a number of full days
+        manager = self._manager(
+            (dt.now() - td(days=silent_days, hours=9)).isoformat(),
+            lost_threshold_days=threshold,
+        )
+        schema = {self.DEVICE_ID: {"_class": "TRV"}}
+
+        # Act
+        schema[self.DEVICE_ID]["_suppress_not_seen"] = manager.days_to_keep(
+            self.DEVICE_ID
+        )
+
+        # Assert: quiet now and until a week later, in both checks
+        for wait in (td(0), td(days=7) - td(minutes=1)):
+            freezer.tick(wait)
+            assert manager.check_orphaned_devices(schema) == 0
+            assert manager.check_for_lost_devices(schema) == []
+
+        # Assert: reported again within a day after that week
+        freezer.tick(td(days=1))
+        assert manager.check_orphaned_devices(schema) == 1
+        assert manager.check_for_lost_devices(schema) == [self.DEVICE_ID]
+
+    @pytest.mark.parametrize("last_seen", ["", "not a time"])
+    def test_days_to_keep_without_last_seen(self, last_seen: str) -> None:
+        """Without a usable last_seen, only the week itself counts."""
+        # Arrange
+        manager = self._manager("2026-01-01T00:00:00")
+        manager._scan.get_devices()[1].last_seen = last_seen
+
+        # Act / Assert
+        assert manager.days_to_keep(self.DEVICE_ID) == 7
+        assert manager.days_to_keep("04:999999") == 7
+
+    @pytest.mark.parametrize("threshold", [1, 7])
+    def test_keep_survives_an_old_signal(
+        self, freezer: FrozenDateTimeFactory, threshold: int
+    ) -> None:
+        """A signal from before the silence does not end the keep.
+
+        ramses_rf remembers the last RSSI of a device until a restart, so
+        having one does not mean that the device is still being heard.
+        """
+        # Arrange: a device that was heard once, right after the restart
+        start = dt.now(UTC)
+        manager = self._manager(
+            start.isoformat(), lost_threshold_days=threshold
+        )
+        tracker = RssiTracker()
+        tracker.record(self.DEVICE_ID, "-72", start)
+        schema: dict[str, Any] = {self.DEVICE_ID: {"_class": "TRV"}}
+
+        def check() -> bool:
+            """Run the checks like the coordinator does."""
+            device = MagicMock(
+                id=self.DEVICE_ID,
+                is_faked=False,
+                communication_quality=compute_quality(
+                    self.DEVICE_ID, [tracker]
+                ),
+            )
+            counts = manager.check_all_mismatches(schema, devices=[device])
+            lost = manager.check_for_lost_devices(schema)
+            return bool(lost or counts["orphaned"])
+
+        # Act: reported once, then the user keeps it
+        freezer.tick(td(days=threshold) - td(minutes=1))
+        assert not check()
+        freezer.tick(td(minutes=2))
+        assert check()
+        meta = manager.metadata[self.DEVICE_ID]
+        assert meta.status == DiscoveryStatus.LOST
+        meta.status = DiscoveryStatus.ACCEPTED
+        meta.orphaned = None
+        keep_days = manager.days_to_keep(self.DEVICE_ID)
+        schema[self.DEVICE_ID]["_suppress_not_seen"] = keep_days
+
+        # Assert: the next checks are quiet, and leave the keep alone
+        for _ in range(3):
+            freezer.tick(td(minutes=30))
+            assert not check()
+        assert schema[self.DEVICE_ID]["_suppress_not_seen"] == keep_days
+
+        # Act / Assert: it is heard again, so the keep is over
+        tracker.record(self.DEVICE_ID, "-72", dt.now(UTC))
+        meta.status = DiscoveryStatus.LOST
+        check()
+        assert "_suppress_not_seen" not in schema[self.DEVICE_ID]
 
 
 class TestZoneChildIdLifecycle:
