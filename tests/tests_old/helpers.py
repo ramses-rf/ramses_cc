@@ -52,6 +52,18 @@ async def no_data_left_to_read(gwy: Gateway) -> None:
         await asyncio.sleep(0.01)
 
 
+async def no_pending_msg_handlers(gwy: Gateway) -> None:
+    """Wait until all pending packet message handlers have finished."""
+    engine = getattr(gwy, "_engine", None)
+    protocol = getattr(engine, "_protocol", None)
+    handler_tasks = getattr(protocol, "_handler_tasks", None)
+    if handler_tasks is None:
+        return
+
+    while pending := [task for task in handler_tasks if not task.done()]:
+        await asyncio.gather(*pending)
+
+
 async def cast_packets_to_rf(
     rf: VirtualRf, packet_log: str, /, gwy: Gateway | None = None
 ) -> None:
@@ -66,9 +78,7 @@ async def cast_packets_to_rf(
                 frames.append(str(cmd).encode() + b"\r\n")
 
     await rf.dump_frames_to_rf(frames)
-    await asyncio.sleep(
-        0.05
-    )  # BUG: so give the system time to process the packets
 
     if gwy:
         await asyncio.wait_for(no_data_left_to_read(gwy), timeout=0.5)
+        await asyncio.wait_for(no_pending_msg_handlers(gwy), timeout=2.0)
