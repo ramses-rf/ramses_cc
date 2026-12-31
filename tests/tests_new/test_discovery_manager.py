@@ -11,6 +11,7 @@ Tests verify:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime as dt, timedelta as td
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -86,7 +87,7 @@ class TestDeviceMetadata:
         assert d["enabled"] is False
         assert d["faked"] is False
         assert d["owner"] is None
-        assert d["accepted_at"] is None
+        assert d["last_changed"] is None
         assert d["schema_entry"] is None
         assert d["class_mismatch"] is None
 
@@ -96,7 +97,7 @@ class TestDeviceMetadata:
             enabled=True,
             faked=False,
             owner="henk",
-            accepted_at="2026-01-01T00:00:00",
+            last_changed="2026-01-01T00:00:00",
             schema_entry={"class": "TRV"},
             class_mismatch="schema=FAN, discovery=DIS",
         )
@@ -104,6 +105,7 @@ class TestDeviceMetadata:
         assert d["status"] == "accepted"
         assert d["enabled"] is True
         assert d["owner"] == "henk"
+        assert d["last_changed"] == "2026-01-01T00:00:00"
         assert d["schema_entry"] == {"class": "TRV"}
         assert d["class_mismatch"] == "schema=FAN, discovery=DIS"
 
@@ -138,6 +140,19 @@ class TestDeviceMetadata:
         assert restored.status == DiscoveryStatus.DISCARDED
         assert restored.owner == "neighbor"
 
+    def test_accepted_at_is_migrated_to_last_changed(self) -> None:
+        """A time stored under the old name is kept (issue 1518)."""
+        # Arrange: as stored before the field was renamed
+        stored = {"status": "accepted", "accepted_at": "2026-01-01T00:00:00"}
+
+        # Act
+        saved = DeviceMetadata.from_dict(stored).to_dict()
+
+        # Assert: from the next save on, only the new name is there
+        assert saved["last_changed"] == "2026-01-01T00:00:00"
+        assert "accepted_at" not in saved
+        assert DeviceMetadata.from_dict(saved).to_dict() == saved
+
 
 class TestDiscoveryManagerLifecycle:
     """Tests for DiscoveryManager lifecycle methods."""
@@ -164,7 +179,7 @@ class TestDiscoveryManagerLifecycle:
         assert entry.metadata.status == DiscoveryStatus.ACCEPTED
         assert entry.metadata.enabled is True
         assert entry.metadata.owner == "henk"
-        assert entry.metadata.accepted_at is not None
+        assert entry.metadata.last_changed is not None
 
     def test_accept_device_not_found(self) -> None:
         scan = make_mock_scan()
@@ -5009,3 +5024,200 @@ class TestChildIdExclusion:
         manager = self._manager_with_zone_annotation()
         mismatched = manager.get_name_mismatch_devices()
         assert [e.device.device_id for e in mismatched] == ["01:145038_03"]
+
+
+TRV_ID = "04:056053"
+HGI_ID = "18:149488"
+BEFORE = "2026-01-01T00:00:00"
+NOW = "2026-06-01T12:00:00"
+
+
+def _heard_again(manager: DiscoveryManager) -> None:
+    device = MagicMock(id=TRV_ID, is_faked=False)
+    manager.check_communication_quality({TRV_ID: {}}, [device])
+
+
+def _new_without_owner(manager: DiscoveryManager, device_id: str) -> None:
+    manager.sync_with_schema({device_id}, schema={device_id: {}})
+    manager.check_for_new_devices()
+
+
+class TestLastChanged:
+    """Every status change keeps its time (issue 1518)."""
+
+    def _manager(
+        self, device_id: str, status: DiscoveryStatus
+    ) -> DiscoveryManager:
+        scan = make_mock_scan([make_discovered_device(device_id)])
+        manager = DiscoveryManager(make_mock_hass(), scan, auto_notify=False)
+        manager.metadata[device_id] = DeviceMetadata(
+            status=status, enabled=True, last_changed=BEFORE
+        )
+        return manager
+
+    @pytest.mark.parametrize(
+        ("device_id", "before", "action", "after"),
+        [
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.NEW,
+                lambda m: m.accept_device(TRV_ID),
+                DiscoveryStatus.ACCEPTED,
+                id="accepted",
+            ),
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.NEW,
+                lambda m: m.discard_device(TRV_ID),
+                DiscoveryStatus.DISCARDED,
+                id="discarded",
+            ),
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.ACCEPTED,
+                lambda m: m.remove_device(TRV_ID),
+                DiscoveryStatus.REMOVED,
+                id="removed",
+            ),
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.ACCEPTED,
+                lambda m: m.sync_with_schema({TRV_ID}, {TRV_ID}),
+                DiscoveryStatus.REMOVED,
+                id="foreign owner",
+            ),
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.ACCEPTED,
+                lambda m: m.sync_with_schema(set()),
+                DiscoveryStatus.REMOVED,
+                id="taken out of the schema",
+            ),
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.REMOVED,
+                lambda m: m.sync_with_schema({TRV_ID}),
+                DiscoveryStatus.ACCEPTED,
+                id="back in the schema",
+            ),
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.NEW,
+                lambda m: m.sync_with_schema({TRV_ID}),
+                DiscoveryStatus.ACCEPTED,
+                id="added to the schema",
+            ),
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.ACCEPTED,
+                lambda m: m.sync_with_schema(
+                    {TRV_ID},
+                    schema={TRV_ID: {"_owner": "me", "_skipped": True}},
+                ),
+                DiscoveryStatus.NEW,
+                id="skipped in the schema",
+            ),
+            pytest.param(
+                HGI_ID,
+                DiscoveryStatus.LOST,
+                lambda m: m.sync_with_schema({HGI_ID}),
+                DiscoveryStatus.ACCEPTED,
+                id="gateway is never lost",
+            ),
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.LOST,
+                _heard_again,
+                DiscoveryStatus.ACCEPTED,
+                id="lost, heard again",
+            ),
+            pytest.param(
+                HGI_ID,
+                DiscoveryStatus.ACCEPTED,
+                lambda m: _new_without_owner(m, HGI_ID),
+                DiscoveryStatus.NEW,
+                id="gateway without an owner",
+            ),
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.ACCEPTED,
+                lambda m: _new_without_owner(m, TRV_ID),
+                DiscoveryStatus.NEW,
+                id="device without an owner",
+            ),
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.REMOVED,
+                lambda m: m.check_for_new_devices(),
+                DiscoveryStatus.NEW,
+                id="removed, heard again",
+            ),
+            pytest.param(
+                TRV_ID,
+                DiscoveryStatus.ACCEPTED,
+                lambda m: m.check_for_lost_devices(),
+                DiscoveryStatus.LOST,
+                id="lost",
+            ),
+        ],
+    )
+    def test_status_change_sets_the_time(
+        self,
+        freezer: FrozenDateTimeFactory,
+        device_id: str,
+        before: DiscoveryStatus,
+        action: Callable[[DiscoveryManager], object],
+        after: DiscoveryStatus,
+    ) -> None:
+        # Arrange
+        manager = self._manager(device_id, before)
+        freezer.move_to(NOW)
+
+        # Act
+        action(manager)
+
+        # Assert: local time without an offset, as in ``last_seen``
+        meta = manager.metadata[device_id]
+        assert meta.status == after
+        assert meta.last_changed == NOW
+
+    def test_added_faked_rem_has_the_time(
+        self, freezer: FrozenDateTimeFactory
+    ) -> None:
+        # Arrange
+        manager = self._manager(TRV_ID, DiscoveryStatus.NEW)
+        freezer.move_to(NOW)
+
+        # Act
+        entry = manager.add_faked_rem("37:000001", bound_to="32:157747")
+
+        # Assert
+        assert entry.metadata.last_changed == NOW
+
+    def test_time_stays_when_the_status_does(self) -> None:
+        # Arrange
+        manager = self._manager(TRV_ID, DiscoveryStatus.ACCEPTED)
+
+        # Act
+        manager.disable_device(TRV_ID)
+        manager.enable_device(TRV_ID)
+        manager.sync_with_schema({TRV_ID})
+        manager.check_for_new_devices()
+
+        # Assert
+        assert manager.metadata[TRV_ID].last_changed == BEFORE
+
+    def test_time_is_kept_over_a_restart(self) -> None:
+        # Arrange
+        saved = self._manager(TRV_ID, DiscoveryStatus.DISCARDED).export_state()
+        manager = DiscoveryManager(
+            make_mock_hass(), make_mock_scan(), auto_notify=False
+        )
+
+        # Act
+        manager.restore_state(saved)
+
+        # Assert
+        meta = manager.metadata[TRV_ID]
+        assert meta.status == DiscoveryStatus.DISCARDED
+        assert meta.last_changed == BEFORE

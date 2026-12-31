@@ -77,6 +77,7 @@ from custom_components.ramses_cc.const import (
     SZ_TR_OWNER,
     ensure_hgi_comment_warning,
 )
+from custom_components.ramses_cc.discovery import DiscoveryStatus
 from custom_components.ramses_cc.zigbee import build_zigbee_url
 from ramses_rf.const import SZ_ACTUATORS, SZ_SENSOR, SZ_ZONES
 from ramses_rf.discovery_scan import DiscoveredDevice
@@ -4842,6 +4843,9 @@ async def test_review_device_health_keep_suppresses_reload(
         user_input={"lost_04:056053": "keep"},
     )
     assert result.get("type") == FlowResultType.CREATE_ENTRY
+
+    # The device is accepted again, with the time of it (issue 1518)
+    mock_meta.set_status.assert_called_once_with(DiscoveryStatus.ACCEPTED)
 
     # The update listener's reload was suppressed and the running
     # coordinator picked up the new options directly.
