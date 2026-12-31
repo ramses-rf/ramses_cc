@@ -5034,6 +5034,8 @@ NOW = "2026-06-01T12:00:00"
 
 def _heard_again(manager: DiscoveryManager) -> None:
     device = MagicMock(id=TRV_ID, is_faked=False)
+    # Heard just now: the time since its last message is a number, not a mock.
+    device.communication_quality.staleness_seconds = 5
     manager.check_communication_quality({TRV_ID: {}}, [device])
 
 
