@@ -725,6 +725,62 @@ def order_schema(schema: _SchemaT) -> _SchemaT:
     return ordered
 
 
+def _drop_cache_only_empty_zones(
+    merged_schema: _SchemaT, config_schema: _SchemaT
+) -> _SchemaT:
+    """Drop cache-only zones with no device or name evidence."""
+    result = dict(merged_schema)
+    for entry_id, entry in merged_schema.items():
+        if not isinstance(entry, dict):
+            continue
+        zones = entry.get(SZ_ZONES)
+        if not isinstance(zones, dict) or not zones:
+            continue
+
+        config_entry = config_schema.get(entry_id)
+        config_zones = (
+            config_entry.get(SZ_ZONES)
+            if isinstance(config_entry, dict)
+            else None
+        )
+        config_zone_ids = (
+            {str(zone_index) for zone_index in config_zones}
+            if isinstance(config_zones, dict)
+            else set()
+        )
+
+        kept_zones = dict(zones)
+        dropped: list[str] = []
+        for zone_index, zone in zones.items():
+            if str(zone_index) in config_zone_ids or not isinstance(
+                zone, dict
+            ):
+                continue
+            has_evidence = bool(
+                zone.get(SZ_TR_NAME)
+                or zone.get(SZ_SENSOR)
+                or any(zone.get(SZ_ACTUATORS) or [])
+            )
+            if not has_evidence:
+                del kept_zones[zone_index]
+                dropped.append(str(zone_index))
+
+        if not dropped:
+            continue
+        new_entry = dict(entry)
+        if kept_zones:
+            new_entry[SZ_ZONES] = kept_zones
+        else:
+            new_entry.pop(SZ_ZONES, None)
+        result[entry_id] = new_entry
+        _LOGGER.info(
+            "merge_schemas: dropping empty cache-only zone(s) %s from %s",
+            ", ".join(sorted(dropped)),
+            entry_id,
+        )
+    return result
+
+
 def merge_schemas(
     config_schema: _SchemaT,
     cached_schema: _SchemaT,
@@ -854,6 +910,12 @@ def merge_schemas(
     # mode (passive scan).  In pre-0.60 mode, the cache is kept as-is.
     if not schema_is_ssot:
         return cast(_SchemaT | None, result)
+
+    # Empty zones restored only from the cache are not topology evidence:
+    # ramses_rf may have created them from null/default replies to probes
+    # for unconfigured zone slots (ramses-rf/ramses_cc issue 1546).  Zones
+    # declared in the config schema are always preserved, even when empty.
+    result = _drop_cache_only_empty_zones(result, config_schema)
 
     if not config_device_ids:
         # Config has no devices at all — check if the result has any

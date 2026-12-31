@@ -182,6 +182,76 @@ def test_merge_schemas_drops_tombstoned_zone_child() -> None:
     assert "02" in zones
 
 
+def test_merge_schemas_drops_empty_cache_only_zones() -> None:
+    """Null cache-only zone slots must not be restored after restart."""
+    config: dict[str, Any] = {
+        SZ_OWNER: "me",
+        SZ_MAIN_TCS: "01:161591",
+        "01:161591": {
+            SZ_ZONES: {
+                "00": {
+                    SZ_SENSOR: "04:000000",
+                    SZ_ACTUATORS: ["04:000000"],
+                },
+                # Explicitly user-created empty zones are preserved.
+                "01": {},
+            }
+        },
+        "04:000000": {SZ_TR_OWNER: "me"},
+        "04:000008": {SZ_TR_OWNER: "me"},
+    }
+    cached: dict[str, Any] = {
+        SZ_OWNER: "me",
+        SZ_MAIN_TCS: "01:161591",
+        "01:161591": {
+            SZ_ZONES: {
+                "00": {
+                    SZ_SENSOR: "04:000000",
+                    SZ_ACTUATORS: ["04:000000"],
+                },
+                "01": {},
+                "07": {
+                    SZ_TR_NAME: None,
+                    SZ_CLASS: None,
+                    SZ_SENSOR: None,
+                    SZ_ACTUATORS: [],
+                },
+                "08": {
+                    SZ_TR_NAME: None,
+                    SZ_CLASS: None,
+                    SZ_SENSOR: "04:000008",
+                    SZ_ACTUATORS: [],
+                },
+                "09": {
+                    SZ_TR_NAME: "Real zone",
+                    SZ_CLASS: None,
+                    SZ_SENSOR: None,
+                    SZ_ACTUATORS: [],
+                },
+                "10": {
+                    SZ_TR_NAME: None,
+                    SZ_CLASS: "radiator_zone",
+                    SZ_SENSOR: None,
+                    SZ_ACTUATORS: [],
+                },
+            }
+        },
+        "04:000000": {SZ_TR_OWNER: "me"},
+        "04:000008": {SZ_TR_OWNER: "me"},
+    }
+
+    result = merge_schemas(config, cached, schema_is_ssot=True)
+
+    assert result is not None
+    zones = result["01:161591"][SZ_ZONES]
+    assert "00" in zones
+    assert "01" in zones
+    assert "07" not in zones
+    assert "08" in zones
+    assert "09" in zones
+    assert "10" not in zones
+
+
 def test_merge_schemas_fully_wiped() -> None:
     """When config schema is fully wiped, cache devices are all dropped.
 
