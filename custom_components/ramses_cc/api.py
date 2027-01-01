@@ -42,6 +42,7 @@ __all__ = [
     "API_VERSION",
     "add_msg_handler",
     "get_active_hgi_id",
+    "get_configured_options",
     "get_coordinator",
     "get_device",
     "get_devices",
@@ -84,6 +85,22 @@ def get_coordinator(hass: HomeAssistant) -> RamsesCoordinator | None:
         if coordinator is not None:
             return coordinator
     return None
+
+
+def get_configured_options(hass: HomeAssistant) -> dict[str, Any] | None:
+    """Return the configured options, also when ramses_cc is not loaded.
+
+    With a loaded ramses_cc, use :func:`get_options`.
+
+    :param hass: The Home Assistant instance.
+    :type hass: HomeAssistant
+    :returns: A copy of the options of the ramses_cc config entry, or
+        None when ramses_cc is not configured.
+    :rtype: dict[str, Any] | None
+    """
+    if not (entries := hass.config_entries.async_entries(DOMAIN)):
+        return None
+    return deepcopy(dict(entries[0].options))
 
 
 def get_systems(coordinator: RamsesCoordinator) -> tuple[System, ...]:

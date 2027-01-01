@@ -60,6 +60,23 @@ async def test_get_coordinator(
     assert result is (entry.runtime_data if expected else None)
 
 
+async def test_configured_options_without_loaded_entry(
+    hass: HomeAssistant,
+) -> None:
+    # Arrange
+    assert api.get_configured_options(hass) is None
+    entry = MockConfigEntry(domain=DOMAIN, options={CONF_SCHEMA: {"a": {}}})
+    entry.add_to_hass(hass)
+
+    # Act
+    options = api.get_configured_options(hass)
+    assert options is not None
+    options[CONF_SCHEMA]["a"]["changed"] = True
+
+    # Assert
+    assert entry.options[CONF_SCHEMA] == {"a": {}}
+
+
 def test_collections_cannot_change_the_coordinator(
     coordinator: MagicMock,
 ) -> None:
