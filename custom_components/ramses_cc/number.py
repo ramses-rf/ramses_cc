@@ -78,7 +78,11 @@ from ramses_rf.protocol.ramses import (
 from .const import DOMAIN
 from .coordinator import RamsesCoordinator
 from .entity import RamsesEntity, RamsesEntityDescription
-from .helpers import device_slug, normalize_device_id
+from .helpers import (
+    device_slug,
+    normalize_device_id,
+    strategy_param_schema,
+)
 from .typing import RamsesConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -692,6 +696,8 @@ class RamsesNumberParam(RamsesNumberBase):
             hasattr(entity_description, "unit_of_measurement")
             and entity_description.unit_of_measurement == "%"
             and param_id not in ("52",)  # Don't scale parameter 52
+            # Only fractions: Meltem parameters are whole percentages
+            and (getattr(entity_description, "max_value", None) or 0) <= 1
         )
 
         # Set min/max/step values from entity description if available
@@ -1183,7 +1189,8 @@ def get_param_descriptions(
 
     descriptions: list[RamsesNumberEntityDescription] = []
 
-    for param_id, param_info in _2411_PARAMS_SCHEMA.items():
+    schema = strategy_param_schema(device) or _2411_PARAMS_SCHEMA
+    for param_id, param_info in schema.items():
         # Determine precision and mode based on parameter type
         precision = float(param_info.get(SZ_PRECISION, 1.0))
         mode = "auto"

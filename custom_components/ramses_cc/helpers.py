@@ -15,8 +15,17 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
 
+from ramses_rf import (
+    SZ_DATA_TYPE,
+    SZ_DATA_UNIT,
+    SZ_DESCRIPTION,
+    SZ_MAX_VALUE,
+    SZ_MIN_VALUE,
+    SZ_PRECISION,
+)
 from ramses_rf.gateway import Gateway
 from ramses_rf.strategies.base import HvacStrategyBase
+from ramses_rf.typing import SchemaT
 from ramses_tx.dtos import CommandDTO
 from ramses_tx.exceptions import PacketInvalid
 from ramses_tx.packet import Packet
@@ -501,6 +510,31 @@ def configured_hvac_strategy(device: Any) -> HvacStrategyBase | None:
         return None
     strategy = getter()
     return strategy if isinstance(strategy, HvacStrategyBase) else None
+
+
+def strategy_param_schema(device: Any) -> dict[str, SchemaT] | None:
+    """Return the 2411 parameter table of the device's HVAC strategy.
+
+    Vendors such as Meltem have their own parameter numbers, so the
+    generic table does not apply to them.
+
+    :param device: The ramses_rf device (e.g., an HvacVentilator).
+    :return: The table in the shape of ``_2411_PARAMS_SCHEMA``, or None
+        without a configured strategy.
+    """
+    if (strategy := configured_hvac_strategy(device)) is None:
+        return None
+    return {
+        param_id: {
+            SZ_DESCRIPTION: info.description,
+            SZ_MIN_VALUE: info.min_value,
+            SZ_MAX_VALUE: info.max_value,
+            SZ_PRECISION: info.precision,
+            SZ_DATA_TYPE: info.data_type,
+            SZ_DATA_UNIT: info.data_unit,
+        }
+        for param_id, info in strategy.fan_params.items()
+    }
 
 
 def strategy_mode_aliases(strategy: HvacStrategyBase) -> dict[str, str]:

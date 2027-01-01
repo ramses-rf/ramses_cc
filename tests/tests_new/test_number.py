@@ -23,6 +23,7 @@ from custom_components.ramses_cc.number import (
     get_param_descriptions,
 )
 from ramses_rf.entity import Entity as RamsesRFEntity
+from ramses_rf.strategies import MeltemStrategy
 
 # Constants
 FAN_ID = "30:999888"
@@ -1184,3 +1185,44 @@ async def test_clear_pending_skips_cancelling_own_task(
 
     # still referenced (not cancelled, not cleared) and no exception
     assert number_entity.pending_timer is current
+
+
+async def test_meltem_parameter_descriptions(
+    mock_fan_device: MagicMock,
+) -> None:
+    # Arrange
+    mock_fan_device.get_configured_strategy = lambda: MeltemStrategy()
+
+    # Act
+    descs = {
+        d.parameter_id: d for d in get_param_descriptions(mock_fan_device)
+    }
+
+    # Assert
+    assert descs.keys() == MeltemStrategy().fan_params.keys()
+
+
+@pytest.mark.parametrize(
+    ("param_id", "strategy", "expected"),
+    [("24", MeltemStrategy(), (40, 80)), ("3D", None, (0, 40))],
+)
+async def test_only_fractions_are_scaled_to_percent(
+    mock_coordinator: MagicMock,
+    mock_fan_device: MagicMock,
+    param_id: str,
+    strategy: MeltemStrategy | None,
+    expected: tuple[int, int],
+) -> None:
+    # Arrange
+    mock_fan_device.get_configured_strategy = lambda: strategy
+    desc = next(
+        d
+        for d in get_param_descriptions(mock_fan_device)
+        if d.parameter_id == param_id
+    )
+
+    # Act
+    entity = RamsesNumberParam(mock_coordinator, mock_fan_device, desc)
+
+    # Assert
+    assert (entity.native_min_value, entity.native_max_value) == expected

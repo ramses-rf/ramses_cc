@@ -47,6 +47,7 @@ from custom_components.ramses_cc.helpers import (
 )
 from custom_components.ramses_cc.schemas import SCH_REMOVE_DEVICE
 from custom_components.ramses_cc.services import RamsesServiceHandler
+from ramses_rf.commands.builders.hvac import build_set_fan_param
 from ramses_rf.const import (
     SZ_ACTUATORS,
     SZ_CIRCUITS,
@@ -62,6 +63,7 @@ from ramses_rf.devices import (
     HvacVentilator,
 )
 from ramses_rf.exceptions import BindingFlowFailed, DeviceNotFoundError
+from ramses_rf.protocol.ramses import _2411_PARAMS_SCHEMA
 from ramses_rf.schemas import (
     SZ_APPLIANCE_CONTROL,
     SZ_DHW_SYSTEM,
@@ -76,6 +78,7 @@ from ramses_rf.schemas import (
     SZ_SYSTEM,
     SZ_UFH_SYSTEM,
 )
+from ramses_rf.strategies import MeltemStrategy
 from ramses_rf.systems import System, Zone
 from ramses_rf.topology import Child
 from ramses_tx.dtos import CommandDTO
@@ -6709,3 +6712,66 @@ async def test_remove_discovered_device_rejects_child_ids(
     )
     with pytest.raises(ServiceValidationError, match="not a device"):
         await handler.async_remove_discovered_device(call)
+
+
+def _fan_with_strategy(strategy: MeltemStrategy | None) -> MagicMock:
+    fan = MagicMock(id=FAN_ID)
+    fan.get_configured_strategy.return_value = strategy
+    return fan
+
+
+@pytest.mark.parametrize("strategy", [MeltemStrategy(), None])
+async def test_fan_param_sequence_uses_the_vendor_table(
+    mock_coordinator: RamsesCoordinator, strategy: MeltemStrategy | None
+) -> None:
+    # Arrange
+    mock_coordinator.get_device = MagicMock(
+        return_value=_fan_with_strategy(strategy)
+    )
+    get_param = AsyncMock()
+
+    # Act
+    with (
+        patch.object(
+            mock_coordinator.service_handler, "async_get_fan_param", get_param
+        ),
+        patch("custom_components.ramses_cc.services.asyncio.sleep"),
+    ):
+        await mock_coordinator.service_handler.async_run_fan_param_sequence(
+            {"device_id": FAN_ID}
+        )
+
+    # Assert
+    asked = [c.args[0]["param_id"] for c in get_param.await_args_list]
+    assert asked == list(
+        strategy.fan_params if strategy else _2411_PARAMS_SCHEMA
+    )
+
+
+async def test_set_meltem_only_parameter(
+    mock_coordinator: RamsesCoordinator,
+) -> None:
+    # Arrange
+    strategy = MeltemStrategy()
+    mock_coordinator.get_device = MagicMock(
+        return_value=_fan_with_strategy(strategy)
+    )
+    dispatcher = cast(Any, mock_coordinator.client).dispatcher
+
+    # Act
+    with patch.object(
+        mock_coordinator.fan_handler, "find_param_entity", return_value=None
+    ):
+        await mock_coordinator.async_set_fan_param(
+            {
+                "device_id": FAN_ID,
+                "param_id": "24",
+                "value": 60,
+                "from_id": "37:170000",
+            }
+        )
+
+    # Assert: ramses_rf can build the frame, which needs the vendor table
+    intent = dispatcher.send.await_args.args[0]
+    assert intent.get("strategy") is strategy
+    assert build_set_fan_param(intent).code == "2411"

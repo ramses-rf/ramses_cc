@@ -76,6 +76,7 @@ from .helpers import (
     device_slug,
     parse_packet_string,
     remove_from_include_lists,
+    strategy_param_schema,
 )
 
 if TYPE_CHECKING:
@@ -838,8 +839,12 @@ class RamsesServiceHandler:
 
         self._fan_param_sequences[device_key] = current_task
 
+        schema = (
+            strategy_param_schema(self._coordinator.get_device(device_id))
+            or _2411_PARAMS_SCHEMA
+        )
         try:
-            for index, param_id in enumerate(_2411_PARAMS_SCHEMA):
+            for index, param_id in enumerate(schema):
                 try:
                     try:
                         param_data = dict(data)
@@ -852,7 +857,7 @@ class RamsesServiceHandler:
                     param_data["param_id"] = param_id
                     await self.async_get_fan_param(param_data)
 
-                    if index < len(_2411_PARAMS_SCHEMA) - 1:
+                    if index < len(schema) - 1:
                         await asyncio.sleep(0.5)
 
                 except ProtocolTimeoutError as err:
@@ -966,11 +971,20 @@ class RamsesServiceHandler:
             if callable(set_pending):
                 set_pending()
 
+            param_data: dict[str, Any] = {
+                "param_id": param_id,
+                "value": value,
+            }
+            # Vendor parameters are unknown to the generic table
+            if strategy := configured_hvac_strategy(
+                self._coordinator.get_device(original_device_id)
+            ):
+                param_data["strategy"] = strategy
             intent = Intent(
                 src=Address(DeviceIdT(from_id)),
                 dst=Address(DeviceIdT(original_device_id)),
                 action=Action.SET_FAN_PARAM,
-                data={"param_id": param_id, "value": value},
+                data=param_data,
             )
             # Use the CQRS CommandDispatcher (translates intent → CommandDTO).
             # See get_fan_param above / issue 851.
