@@ -1,4 +1,4 @@
-"""Public read API of ramses_cc for other integrations.
+"""Public API of ramses_cc for other integrations.
 
 Integrations such as ramses_extras use this module instead of reaching
 into the coordinator.  Only the names in ``__all__`` are supported; the
@@ -14,7 +14,11 @@ own accessor.  There is no user context in these functions, so a
 consumer that passes the data on to a user must check the user's rights
 itself.
 
-Writing and change notifications are not part of this API yet, see
+The functions that write or send take the ``context`` of the user that
+asked for it.  They apply the same administrator check as the services;
+pass None for actions of the system, or after an own permission check.
+
+Change notifications are not part of this API yet, see
 ramses-rf/ramses_cc issue 1519.
 """
 
@@ -25,10 +29,33 @@ from copy import deepcopy
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
-from homeassistant.core import HomeAssistant
+import probatio as prob
+from homeassistant.core import Context, HomeAssistant, ServiceCall
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+)
 
-from .const import CONF_SCHEMA, DOMAIN
-from .schemas import order_schema, strip_traits_for_validation
+from ramses_rf.address import Address
+from ramses_rf.commands.core import Command as Intent
+from ramses_rf.enums import Action
+from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
+from ramses_tx import Priority
+from ramses_tx.exceptions import (
+    ProtocolSendFailed,
+    ProtocolTimeoutError,
+    TransportError,
+)
+from ramses_tx.typing import DeviceIdT
+
+from .const import CONF_SCHEMA, DOMAIN, SZ_DEVICE_COMMENTS
+from .discovery import DiscoveryStatus
+from .schemas import (
+    SCH_SEND_PACKET,
+    order_schema,
+    strip_traits_for_validation,
+)
+from .service_auth import async_verify_admin
 
 if TYPE_CHECKING:
     from ramses_rf.devices import Device
@@ -36,11 +63,19 @@ if TYPE_CHECKING:
     from ramses_tx.dtos import PacketDTO
 
     from .coordinator import RamsesCoordinator
+    from .discovery import DeviceMetadata, DiscoveryManager
     from .entity import RamsesEntity
 
 __all__ = [
     "API_VERSION",
     "add_msg_handler",
+    "async_dismiss_weak_signal",
+    "async_keep_device",
+    "async_save_client_state",
+    "async_send_packet",
+    "async_set_bypass_position",
+    "async_write_options",
+    "async_write_schema",
     "get_active_hgi_id",
     "get_configured_options",
     "get_coordinator",
@@ -387,3 +422,306 @@ def get_registry_devices(
             )
         }
     )
+
+
+async def async_write_options(
+    coordinator: RamsesCoordinator,
+    options: Mapping[str, Any],
+    *,
+    reload: bool,
+    context: Context | None,
+) -> None:
+    """Save the options of the ramses_cc config entry.
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: RamsesCoordinator
+    :param options: The full options, as from :func:`get_options`.
+    :type options: Mapping[str, Any]
+    :param reload: Reload ramses_cc to apply them.  Without a reload
+        the running coordinator takes them over, which is not enough
+        for changes of the transport or of the entities.
+    :type reload: bool
+    :param context: The context of the user, or None.
+    :type context: Context | None
+    :raises Unauthorized: When the user is not an administrator.
+    :returns: None
+    :rtype: None
+    """
+    await _async_verify(coordinator, context, "write_options")
+    _write_options(coordinator, options, reload=reload)
+
+
+async def async_write_schema(
+    coordinator: RamsesCoordinator,
+    schema: Mapping[str, Any],
+    *,
+    reload: bool,
+    context: Context | None,
+) -> dict[str, Any]:
+    """Validate and save the system schema.
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: RamsesCoordinator
+    :param schema: The full schema, as from :func:`get_schema`.
+    :type schema: Mapping[str, Any]
+    :param reload: Reload ramses_cc to apply it, see
+        :func:`async_write_options`.
+    :type reload: bool
+    :param context: The context of the user, or None.
+    :type context: Context | None
+    :raises Unauthorized: When the user is not an administrator.
+    :raises ServiceValidationError: When the schema is not valid.
+    :returns: The schema as it was saved, with its keys ordered.
+    :rtype: dict[str, Any]
+    """
+    await _async_verify(coordinator, context, "write_schema")
+    new_schema = order_schema(deepcopy(dict(schema)))
+    checked = {k: v for k, v in new_schema.items() if k != SZ_DEVICE_COMMENTS}
+    try:
+        SCH_GLOBAL_SCHEMAS(strip_traits_for_validation(checked))
+    # Whatever goes wrong, the schema is not saved.
+    except Exception as err:
+        raise ServiceValidationError(
+            f"The schema is not valid: {getattr(err, 'msg', err)}"
+        ) from err
+    options = get_options(coordinator)
+    options[CONF_SCHEMA] = new_schema
+    _write_options(coordinator, options, reload=reload)
+    return deepcopy(new_schema)
+
+
+async def async_save_client_state(coordinator: RamsesCoordinator) -> None:
+    """Save the state of ramses_cc, such as the discovery metadata.
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: RamsesCoordinator
+    :returns: None
+    :rtype: None
+    """
+    await coordinator.async_save_client_state()
+
+
+async def async_send_packet(
+    coordinator: RamsesCoordinator,
+    *,
+    device_id: str,
+    verb: str,
+    code: str,
+    payload: str,
+    from_id: str | None = None,
+    context: Context | None,
+) -> None:
+    """Send a packet, as the ``send_packet`` action does.
+
+    Unlike the action, this does not need the advanced feature that
+    makes that action available.
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: RamsesCoordinator
+    :param device_id: The destination.
+    :type device_id: str
+    :param verb: ``I``, ``RQ``, ``RP`` or ``W``.
+    :type verb: str
+    :param code: The packet code, e.g. ``22F1``.
+    :type code: str
+    :param payload: The payload in hex.
+    :type payload: str
+    :param from_id: The source, by default the gateway.
+    :type from_id: str | None
+    :param context: The context of the user, or None.
+    :type context: Context | None
+    :raises Unauthorized: When the user is not an administrator.
+    :raises ServiceValidationError: When the packet is not valid.
+    :raises HomeAssistantError: When it cannot be sent.
+    :returns: None
+    :rtype: None
+    """
+    await _async_verify(coordinator, context, "send_packet")
+    data = {
+        "device_id": device_id,
+        "verb": verb,
+        "code": code,
+        "payload": payload,
+    }
+    if from_id:
+        data["from_id"] = from_id
+    try:
+        data = SCH_SEND_PACKET(data)
+    except prob.Invalid as err:
+        raise ServiceValidationError(f"Invalid packet: {err}") from err
+    await coordinator.service_handler.async_send_packet(
+        ServiceCall(
+            coordinator.hass, DOMAIN, "send_packet", data, context=context
+        )
+    )
+
+
+async def async_set_bypass_position(
+    coordinator: RamsesCoordinator,
+    device_id: str,
+    mode: str,
+    *,
+    context: Context | None,
+) -> None:
+    """Set the bypass of a ventilation unit.
+
+    The command comes from the bound remote of the unit, or from the
+    gateway when there is none.  Units do not reply to it.
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: RamsesCoordinator
+    :param device_id: The ventilation unit.
+    :type device_id: str
+    :param mode: The bypass mode as ramses_rf names it.
+    :type mode: str
+    :param context: The context of the user, or None.
+    :type context: Context | None
+    :raises Unauthorized: When the user is not an administrator.
+    :raises ServiceValidationError: When the unit is not known.
+    :raises HomeAssistantError: When it cannot be sent.
+    :returns: None
+    :rtype: None
+    """
+    await _async_verify(coordinator, context, "set_bypass_position")
+    if (client := coordinator.client) is None:
+        raise HomeAssistantError("RAMSES RF client is not initialized")
+    device = client.device_registry.device_by_id.get(DeviceIdT(device_id))
+    if device is None:
+        raise ServiceValidationError(f"Unknown device: {device_id}")
+    get_bound_rem = getattr(device, "get_bound_rem", None)
+    src_id = (get_bound_rem() if callable(get_bound_rem) else None) or (
+        getattr(getattr(device, "hgi", None), "id", None)
+    )
+    if not src_id:
+        raise HomeAssistantError(f"No source to send to {device_id} from")
+    intent = Intent(
+        src=Address(DeviceIdT(src_id)),
+        dst=Address(DeviceIdT(device_id)),
+        action=Action.SET_BYPASS_POSITION,
+        data={"bypass_mode": mode},
+    )
+    try:
+        await client.dispatcher.send(
+            intent, priority=Priority.HIGH, wait_for_reply=False
+        )
+    except (
+        ProtocolSendFailed,
+        ProtocolTimeoutError,
+        TimeoutError,
+        TransportError,
+    ) as err:
+        raise HomeAssistantError(f"Failed to set the bypass: {err}") from err
+
+
+async def async_dismiss_weak_signal(
+    coordinator: RamsesCoordinator,
+    device_id: str,
+    *,
+    suppress: bool,
+    context: Context | None,
+) -> bool:
+    """Dismiss the weak signal warning of a device, or suppress it.
+
+    Suppressing is stored in the schema entry of the device.  A device
+    without one can only be dismissed, until its signal recovers and
+    degrades again.
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: RamsesCoordinator
+    :param device_id: The device.
+    :type device_id: str
+    :param suppress: Also suppress future warnings.
+    :type suppress: bool
+    :param context: The context of the user, or None.
+    :type context: Context | None
+    :raises Unauthorized: When the user is not an administrator.
+    :raises ServiceValidationError: When the scan does not know it.
+    :returns: True when future warnings are suppressed.
+    :rtype: bool
+    """
+    await _async_verify(coordinator, context, "dismiss_weak_signal")
+    _, meta = _scan_metadata(coordinator, device_id)
+    meta.weak_signal = None
+    options = get_options(coordinator)
+    entry = (options.get(CONF_SCHEMA) or {}).get(device_id)
+    suppressed = False
+    if suppress and isinstance(entry, dict):
+        entry["_suppress_weak_signal"] = True
+        _write_options(coordinator, options, reload=False)
+        suppressed = True
+    else:
+        meta.weak_signal_dismissed = True
+    await coordinator.async_save_client_state()
+    return suppressed
+
+
+async def async_keep_device(
+    coordinator: RamsesCoordinator,
+    device_id: str,
+    *,
+    context: Context | None,
+) -> None:
+    """Keep a silent device: it is not reported again for some days.
+
+    :param coordinator: The ramses_cc coordinator.
+    :type coordinator: RamsesCoordinator
+    :param device_id: The device.
+    :type device_id: str
+    :param context: The context of the user, or None.
+    :type context: Context | None
+    :raises Unauthorized: When the user is not an administrator.
+    :raises ServiceValidationError: When the scan or the schema does not
+        have the device.
+    :returns: None
+    :rtype: None
+    """
+    await _async_verify(coordinator, context, "keep_device")
+    manager, meta = _scan_metadata(coordinator, device_id)
+    options = get_options(coordinator)
+    entry = (options.get(CONF_SCHEMA) or {}).get(device_id)
+    if not isinstance(entry, dict):
+        raise ServiceValidationError(f"Not in the schema: {device_id}")
+    meta.orphaned = None
+    if meta.status == DiscoveryStatus.LOST:
+        meta.set_status(DiscoveryStatus.ACCEPTED)
+    entry["_suppress_not_seen"] = manager.days_to_keep(device_id)
+    _write_options(coordinator, options, reload=False)
+    await coordinator.async_save_client_state()
+
+
+async def _async_verify(
+    coordinator: RamsesCoordinator, context: Context | None, action: str
+) -> None:
+    """Apply the admin check of the services to an action of a user."""
+    if context is not None:
+        await async_verify_admin(coordinator.hass, context, action)
+
+
+def _write_options(
+    coordinator: RamsesCoordinator,
+    options: Mapping[str, Any],
+    *,
+    reload: bool,
+) -> None:
+    """Persist the options, with or without a reload."""
+    new_options = deepcopy(dict(options))
+    if reload:
+        coordinator.hass.config_entries.async_update_entry(
+            coordinator.entry, options=new_options
+        )
+        return
+    coordinator.options = deepcopy(new_options)
+    coordinator.persist_options_no_reload(new_options)
+
+
+def _scan_metadata(
+    coordinator: RamsesCoordinator, device_id: str
+) -> tuple[DiscoveryManager, DeviceMetadata]:
+    """Return the scan and its metadata of a device, or raise."""
+    manager = coordinator.discovery_manager
+    meta = manager.metadata.get(device_id) if manager else None
+    if manager is None or meta is None:
+        raise ServiceValidationError(
+            f"Not known by the device scan: {device_id}"
+        )
+    return manager, meta

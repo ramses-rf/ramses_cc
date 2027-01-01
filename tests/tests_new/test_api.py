@@ -1,19 +1,28 @@
-"""Tests for the public read API in api.py."""
+"""Tests for the public API in api.py."""
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant
-from pytest_homeassistant.common import MockConfigEntry  # type: ignore[import-untyped]
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
+from pytest_homeassistant.common import (  # type: ignore[import-untyped]
+    MockConfigEntry,
+    MockUser,
+)
 
 from custom_components.ramses_cc import api
 from custom_components.ramses_cc.const import CONF_SCHEMA, DOMAIN
 from custom_components.ramses_cc.discovery import (
     DeviceMetadata,
     DiscoveryManager,
+    DiscoveryStatus,
 )
 
 discovery_scan = pytest.importorskip("ramses_rf.discovery_scan")
@@ -213,3 +222,192 @@ async def test_client_not_ready(coordinator: MagicMock) -> None:
     assert await api.get_runtime_schema(coordinator) == {}
     assert api.get_main_tcs_id(coordinator) is None
     assert api.get_registry_devices(coordinator) == {}
+
+
+@pytest.fixture
+def writer(hass: HomeAssistant, coordinator: MagicMock) -> MagicMock:
+    """Return a coordinator that can write and send."""
+    coordinator.hass = hass
+    coordinator.entry = MockConfigEntry(
+        domain=DOMAIN, options=coordinator.entry.options
+    )
+    coordinator.entry.add_to_hass(hass)
+    coordinator.async_save_client_state = AsyncMock()
+    coordinator.service_handler.async_send_packet = AsyncMock()
+    return coordinator
+
+
+@pytest.mark.parametrize("reload", [True, False])
+async def test_write_options(writer: MagicMock, reload: bool) -> None:
+    # Arrange
+    options = api.get_options(writer)
+    options["scan_interval"] = 30
+
+    # Act
+    await api.async_write_options(writer, options, reload=reload, context=None)
+
+    # Assert
+    if reload:
+        assert writer.entry.options["scan_interval"] == 30
+        writer.persist_options_no_reload.assert_not_called()
+    else:
+        writer.persist_options_no_reload.assert_called_once_with(options)
+        assert writer.options == options
+
+
+@pytest.mark.parametrize("admin", [True, False])
+async def test_write_needs_admin(
+    hass: HomeAssistant, writer: MagicMock, admin: bool
+) -> None:
+    # Arrange
+    user = MockUser(is_owner=admin).add_to_hass(hass)
+    context = Context(user_id=user.id)
+
+    # Act
+    write = api.async_write_options(writer, {}, reload=False, context=context)
+
+    # Assert
+    if admin:
+        await write
+        writer.persist_options_no_reload.assert_called_once()
+    else:
+        with pytest.raises(Unauthorized):
+            await write
+        writer.persist_options_no_reload.assert_not_called()
+
+
+async def test_write_schema(writer: MagicMock) -> None:
+    # Arrange
+    schema = {"orphans_heat": [DEVICE_ID], "_owner": "me"}
+
+    # Act
+    written = await api.async_write_schema(
+        writer, schema, reload=True, context=None
+    )
+
+    # Assert
+    assert list(written) == ["_owner", "orphans_heat"]
+    assert writer.entry.options[CONF_SCHEMA] == written
+
+
+async def test_write_invalid_schema(writer: MagicMock) -> None:
+    # Arrange
+    before = api.get_schema(writer)
+
+    # Act / Assert
+    with pytest.raises(ServiceValidationError):
+        await api.async_write_schema(
+            writer, {"bogus": 1}, reload=True, context=None
+        )
+    assert api.get_schema(writer) == before
+
+
+async def test_send_packet(writer: MagicMock) -> None:
+    # Act
+    await api.async_send_packet(
+        writer,
+        device_id="32:153289",
+        verb="I",
+        code="22F1",
+        payload="000307",
+        from_id="29:123456",
+        context=None,
+    )
+
+    # Assert
+    call = writer.service_handler.async_send_packet.await_args.args[0]
+    assert call.data["device_id"] == "32:153289"
+    assert call.data["from_id"] == "29:123456"
+
+
+async def test_send_invalid_packet(writer: MagicMock) -> None:
+    # Act / Assert
+    with pytest.raises(ServiceValidationError):
+        await api.async_send_packet(
+            writer,
+            device_id="32:153289",
+            verb="X",
+            code="22F1",
+            payload="00",
+            context=None,
+        )
+    writer.service_handler.async_send_packet.assert_not_awaited()
+
+
+async def test_set_bypass_position(writer: MagicMock) -> None:
+    # Arrange
+    device = MagicMock()
+    device.get_bound_rem.return_value = "29:123456"
+    writer.client.device_registry.device_by_id = {"32:153289": device}
+    writer.client.dispatcher.send = AsyncMock()
+
+    # Act
+    with patch.object(api, "Intent") as intent:
+        await api.async_set_bypass_position(
+            writer, "32:153289", "auto", context=None
+        )
+
+    # Assert
+    assert intent.call_args.kwargs["data"] == {"bypass_mode": "auto"}
+    writer.client.dispatcher.send.assert_awaited_once()
+    with pytest.raises(ServiceValidationError):
+        await api.async_set_bypass_position(
+            writer, "32:000000", "auto", context=None
+        )
+    writer.client = None
+    with pytest.raises(HomeAssistantError):
+        await api.async_set_bypass_position(
+            writer, "32:153289", "auto", context=None
+        )
+
+
+@pytest.mark.parametrize(
+    ("suppress", "device_id", "expected"),
+    [
+        (True, DEVICE_ID, True),
+        (False, DEVICE_ID, False),
+        (True, ZONE_ID, False),
+    ],
+)
+async def test_dismiss_weak_signal(
+    writer: MagicMock, suppress: bool, device_id: str, expected: bool
+) -> None:
+    # Arrange
+    meta = writer.discovery_manager.metadata[device_id]
+    meta.weak_signal = "RSSI -95 dBm"
+
+    # Act
+    result = await api.async_dismiss_weak_signal(
+        writer, device_id, suppress=suppress, context=None
+    )
+
+    # Assert
+    assert result is expected
+    assert meta.weak_signal is None
+    assert meta.weak_signal_dismissed is not expected
+    assert writer.persist_options_no_reload.called is expected
+    writer.async_save_client_state.assert_awaited_once()
+
+
+async def test_keep_device(writer: MagicMock) -> None:
+    # Arrange
+    meta = writer.discovery_manager.metadata[DEVICE_ID]
+    meta.status = DiscoveryStatus.LOST
+    meta.orphaned = "not seen"
+
+    # Act
+    await api.async_keep_device(writer, DEVICE_ID, context=None)
+
+    # Assert
+    assert meta.status == DiscoveryStatus.ACCEPTED
+    assert meta.orphaned is None
+    options = writer.persist_options_no_reload.call_args.args[0]
+    assert options[CONF_SCHEMA][DEVICE_ID]["_suppress_not_seen"] > 0
+
+
+@pytest.mark.parametrize("device_id", ["04:000000", ZONE_ID])
+async def test_keep_unknown_device(writer: MagicMock, device_id: str) -> None:
+    # Act / Assert
+    with pytest.raises(ServiceValidationError):
+        await api.async_keep_device(writer, device_id, context=None)
+    writer.persist_options_no_reload.assert_not_called()
