@@ -42,6 +42,9 @@ STORAGE_KEY: Final = DOMAIN
 SIGNAL_NEW_DEVICES: Final = f"{DOMAIN}_new_devices_" + "{}"
 SIGNAL_UPDATE: Final = f"{DOMAIN}_update"
 
+# The event entity that tells what changed
+CHANGE_EVENT_UNIQUE_ID: Final = "changes_event"
+
 # Config
 CONF_ADVANCED_FEATURES: Final = "advanced_features"
 CONF_COMMANDS: Final = "commands"

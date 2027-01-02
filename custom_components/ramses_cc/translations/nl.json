@@ -891,6 +891,19 @@
             }
         },
         "event": {
+            "ramses_cc_changes_event": {
+                "name": "Wijzigingen",
+                "state_attributes": {
+                    "categories": {
+                        "name": "Categorieën"
+                    },
+                    "event_type": {
+                        "state": {
+                            "changed": "Gewijzigd"
+                        }
+                    }
+                }
+            },
             "ramses_cc_learn_event": {
                 "name": "Leer",
                 "state_attributes": {

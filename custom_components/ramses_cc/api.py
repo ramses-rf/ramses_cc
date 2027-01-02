@@ -14,8 +14,9 @@ own accessor.  There is no user context in these functions, so a
 consumer that passes the data on to a user must check the user's rights
 itself.
 
-Writing and change notifications are not part of this API yet, see
-ramses-rf/ramses_cc issue 1519.
+Changes are told about by an event entity, see
+:func:`get_change_event_entity_id`.  Writing is not part of this API
+yet, see ramses-rf/ramses_cc issue 1519.
 """
 
 from __future__ import annotations
@@ -25,9 +26,11 @@ from copy import deepcopy
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
-from .const import CONF_SCHEMA, DOMAIN
+from .const import CHANGE_EVENT_UNIQUE_ID, CONF_SCHEMA, DOMAIN
 from .schemas import order_schema, strip_traits_for_validation
 
 if TYPE_CHECKING:
@@ -42,6 +45,7 @@ __all__ = [
     "API_VERSION",
     "add_msg_handler",
     "get_active_hgi_id",
+    "get_change_event_entity_id",
     "get_configured_options",
     "get_coordinator",
     "get_device",
@@ -85,6 +89,25 @@ def get_coordinator(hass: HomeAssistant) -> RamsesCoordinator | None:
         if coordinator is not None:
             return coordinator
     return None
+
+
+def get_change_event_entity_id(hass: HomeAssistant) -> str | None:
+    """Return the id of the event entity that tells about changes.
+
+    Each of its ``changed`` events has ``categories``: one or more of
+    ``schema``, ``options``, ``discovery`` and ``gateway``.  Read again
+    through this module for what is new.  A reload of the config entry is
+    not an event.
+
+    :param hass: The Home Assistant instance.
+    :type hass: HomeAssistant
+    :returns: The entity id, also while the entry is not loaded; None
+        before the entity was first added.
+    :rtype: str | None
+    """
+    return er.async_get(hass).async_get_entity_id(
+        Platform.EVENT, DOMAIN, CHANGE_EVENT_UNIQUE_ID
+    )
 
 
 def get_configured_options(hass: HomeAssistant) -> dict[str, Any] | None:

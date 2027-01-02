@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime as dt, timedelta as td
 from enum import StrEnum
 from re import Pattern
 from typing import TYPE_CHECKING, Any, Final
@@ -16,12 +18,26 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
 )
+from homeassistant.helpers.event import async_track_time_interval
 
 from ramses_rf.messages import Message
 from ramses_tx.dtos import PacketDTO
 from ramses_tx.exceptions import PacketInvalid
 
-from .const import CONF_ADVANCED_FEATURES, CONF_MESSAGE_EVENTS, DOMAIN
+from .api import (
+    get_active_hgi_id,
+    get_discovery_metadata,
+    get_options,
+    get_pool_status,
+    get_schema,
+)
+from .const import (
+    CHANGE_EVENT_UNIQUE_ID,
+    CONF_ADVANCED_FEATURES,
+    CONF_MESSAGE_EVENTS,
+    CONF_SCHEMA,
+    DOMAIN,
+)
 from .typing import RamsesConfigEntry
 
 if TYPE_CHECKING:
@@ -30,6 +46,23 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES: Final = 0
+
+# How often to look for changes; what changes in between is one event.
+CHANGE_CHECK_INTERVAL: Final = td(seconds=5)
+EVENT_CHANGED: Final = "changed"
+
+# Metadata that is written again and again without anything changing
+_VOLATILE_METADATA: Final = ("last_orphaned_log", "last_weak_signal_log")
+# Their text holds ages and signal levels, so only their presence counts
+_PRESENCE_METADATA: Final = ("orphaned", "weak_signal")
+# The rest of a pool status is counters and times
+_POOL_KEYS: Final = (
+    "child_id",
+    "hgi_id",
+    "connected",
+    "availability",
+    "accepted",
+)
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -84,6 +117,7 @@ async def async_setup_entry(
                 data={"type": RamsesEventType.REGEX},
                 regex=message_events_regex,
             ),
+            RamsesChangeEvent(coordinator),
         ]
     )
 
@@ -283,3 +317,83 @@ class RamsesRegexEvent(RamsesEvent):
         super().__init__(
             coordinator, hass, data, event_callback=async_process_msg
         )
+
+
+def _snapshot(coordinator: RamsesCoordinator) -> dict[str, str]:
+    """Return a comparable form of what each change category covers."""
+    options = get_options(coordinator)
+    options.pop(CONF_SCHEMA, None)
+
+    discovery = get_discovery_metadata(coordinator)
+    for meta in discovery.values():
+        for key in _VOLATILE_METADATA:
+            meta.pop(key, None)
+        for key in _PRESENCE_METADATA:
+            meta[key] = meta.get(key) is not None
+
+    gateway = [
+        get_active_hgi_id(coordinator),
+        [
+            {key: child.get(key) for key in _POOL_KEYS}
+            for child in get_pool_status(coordinator)
+        ],
+    ]
+
+    parts = {
+        "schema": get_schema(coordinator),
+        "options": options,
+        "discovery": discovery,
+        "gateway": gateway,
+    }
+    return {
+        category: json.dumps(value, sort_keys=True, default=str)
+        for category, value in parts.items()
+    }
+
+
+class RamsesChangeEvent(EventEntity):
+    """Tell that something changed, and in which category.
+
+    The event carries no details: consumers read again through
+    :mod:`.api`.  A reload of the config entry is not an event, as the
+    entity is made anew by it.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_event_types = [EVENT_CHANGED]
+    _attr_translation_key = "ramses_cc_changes_event"
+    _attr_unique_id = CHANGE_EVENT_UNIQUE_ID
+
+    def __init__(self, coordinator: RamsesCoordinator) -> None:
+        """Initialize the event.
+
+        :param coordinator: The data update coordinator for the integration.
+        :type coordinator: RamsesCoordinator
+        """
+        self._coordinator = coordinator
+        self._known: dict[str, str] = {}
+
+    async def async_added_to_hass(self) -> None:
+        """Take the first snapshot and start comparing with it."""
+        await super().async_added_to_hass()
+        self._known = _snapshot(self._coordinator)
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass, self._async_check, CHANGE_CHECK_INTERVAL
+            )
+        )
+
+    @callback
+    def _async_check(self, _now: dt) -> None:
+        """Fire one event for all that changed since the last check."""
+        known, self._known = self._known, _snapshot(self._coordinator)
+        changed = [
+            category
+            for category, value in self._known.items()
+            if value != known.get(category)
+        ]
+        if not changed:
+            return
+        self._trigger_event(EVENT_CHANGED, {"categories": changed})
+        self.async_write_ha_state()
