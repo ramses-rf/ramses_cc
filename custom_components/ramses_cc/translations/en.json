@@ -893,6 +893,19 @@
             }
         },
         "event": {
+            "ramses_cc_changes_event": {
+                "name": "Changes",
+                "state_attributes": {
+                    "categories": {
+                        "name": "Categories"
+                    },
+                    "event_type": {
+                        "state": {
+                            "changed": "Changed"
+                        }
+                    }
+                }
+            },
             "ramses_cc_learn_event": {
                 "name": "Learn",
                 "state_attributes": {

@@ -1057,6 +1057,21 @@
       'last_updated': <ANY>,
       'state': 'unknown',
     }),
+    StateSnapshot({
+      'attributes': ReadOnlyDict({
+        <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: None,
+        <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+          'changed',
+        ]),
+        <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Changes',
+      }),
+      'context': <ANY>,
+      'entity_id': 'event.changes',
+      'last_changed': <ANY>,
+      'last_reported': <ANY>,
+      'last_updated': <ANY>,
+      'state': 'unknown',
+    }),
   ])
 # ---
 # name: test_entities[minimal]
@@ -1407,6 +1422,21 @@
       }),
       'context': <ANY>,
       'entity_id': 'event.regex_match',
+      'last_changed': <ANY>,
+      'last_reported': <ANY>,
+      'last_updated': <ANY>,
+      'state': 'unknown',
+    }),
+    StateSnapshot({
+      'attributes': ReadOnlyDict({
+        <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: None,
+        <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+          'changed',
+        ]),
+        <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Changes',
+      }),
+      'context': <ANY>,
+      'entity_id': 'event.changes',
       'last_changed': <ANY>,
       'last_reported': <ANY>,
       'last_updated': <ANY>,
@@ -2240,6 +2270,21 @@
       }),
       'context': <ANY>,
       'entity_id': 'event.regex_match',
+      'last_changed': <ANY>,
+      'last_reported': <ANY>,
+      'last_updated': <ANY>,
+      'state': 'unknown',
+    }),
+    StateSnapshot({
+      'attributes': ReadOnlyDict({
+        <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: None,
+        <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+          'changed',
+        ]),
+        <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Changes',
+      }),
+      'context': <ANY>,
+      'entity_id': 'event.changes',
       'last_changed': <ANY>,
       'last_reported': <ANY>,
       'last_updated': <ANY>,

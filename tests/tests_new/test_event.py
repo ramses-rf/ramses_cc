@@ -1,25 +1,33 @@
 """Tests for the RamsesEvent class."""
 
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime as dt
+from typing import Any
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
+from custom_components.ramses_cc.api import get_change_event_entity_id
 from custom_components.ramses_cc.const import (
+    CHANGE_EVENT_UNIQUE_ID,
     CONF_ADVANCED_FEATURES,
     CONF_MESSAGE_EVENTS,
+    CONF_SCHEMA,
     DOMAIN,
 )
 from custom_components.ramses_cc.event import (
+    RamsesChangeEvent,
     RamsesEvent,
     RamsesEventData,
     RamsesEventType,
     RamsesLearnEvent,
     RamsesRegexEvent,
+    _snapshot,
     async_setup_entry,
 )
 from ramses_tx.dtos import PacketDTO
@@ -504,3 +512,112 @@ async def test_domain_events_no_config(
     with patch.object(learn_entity, "update_data") as mock_learn_update:
         learn_entity._event_callback(msg)
     mock_learn_update.assert_not_called()
+
+
+def _change_coordinator() -> MagicMock:
+    """A coordinator with something in each change category."""
+    coordinator = MagicMock()
+    coordinator.entry.options = {
+        CONF_SCHEMA: {"main_tcs": "01:111111"},
+        "scan_interval": 60,
+    }
+    coordinator.active_hgi_id = "18:000001"
+    coordinator.get_pool_child_status.return_value = [
+        {"hgi_id": "18:000001", "connected": True, "pkts_received": 1}
+    ]
+    meta = MagicMock()
+    meta.to_dict.return_value = {"status": "new", "weak_signal": None}
+    coordinator.discovery_manager.metadata = {"04:111111": meta}
+    return coordinator
+
+
+def _meta(coordinator: MagicMock) -> dict[str, Any]:
+    metadata = coordinator.discovery_manager.metadata
+    return metadata["04:111111"].to_dict.return_value
+
+
+def _watch(coordinator: MagicMock) -> RamsesChangeEvent:
+    event = RamsesChangeEvent(coordinator)
+    event._known = _snapshot(coordinator)
+    event.async_write_ha_state = MagicMock()
+    return event
+
+
+@pytest.mark.parametrize(
+    ("category", "change"),
+    [
+        ("schema", lambda c: c.entry.options[CONF_SCHEMA].clear()),
+        ("options", lambda c: c.entry.options.update(scan_interval=30)),
+        ("discovery", lambda c: _meta(c).update(status="accepted")),
+        ("discovery", lambda c: _meta(c).update(weak_signal="-90 dBm")),
+        ("gateway", lambda c: setattr(c, "active_hgi_id", "18:000002")),
+        (
+            "gateway",
+            lambda c: c.get_pool_child_status.return_value[0].update(
+                connected=False
+            ),
+        ),
+    ],
+)
+def test_change_event_tells_the_category(
+    category: str, change: Callable[[MagicMock], Any]
+) -> None:
+    # Arrange
+    coordinator = _change_coordinator()
+    event = _watch(coordinator)
+
+    # Act
+    change(coordinator)
+    event._async_check(dt.now())
+
+    # Assert
+    assert event.state_attributes["categories"] == [category]
+    event.async_write_ha_state.assert_called_once()
+
+
+def test_change_event_combines_changes_into_one() -> None:
+    # Arrange
+    coordinator = _change_coordinator()
+    event = _watch(coordinator)
+
+    # Act
+    coordinator.entry.options = {"scan_interval": 30}
+    coordinator.active_hgi_id = None
+    event._async_check(dt.now())
+    event._async_check(dt.now())
+
+    # Assert
+    assert event.state_attributes["categories"] == [
+        "schema",
+        "options",
+        "gateway",
+    ]
+    event.async_write_ha_state.assert_called_once()
+
+
+def test_change_event_ignores_counters_and_ages() -> None:
+    # Arrange
+    coordinator = _change_coordinator()
+    _meta(coordinator)["weak_signal"] = "not heard for 1 h"
+    event = _watch(coordinator)
+
+    # Act
+    _meta(coordinator).update(
+        weak_signal="not heard for 2 h", last_weak_signal_log="2027-01-01"
+    )
+    coordinator.get_pool_child_status.return_value[0]["pkts_received"] = 2
+    event._async_check(dt.now())
+
+    # Assert
+    event.async_write_ha_state.assert_not_called()
+
+
+async def test_change_event_entity_id_is_found(hass: HomeAssistant) -> None:
+    # Arrange
+    assert get_change_event_entity_id(hass) is None
+    entry = er.async_get(hass).async_get_or_create(
+        "event", DOMAIN, CHANGE_EVENT_UNIQUE_ID
+    )
+
+    # Act / Assert
+    assert get_change_event_entity_id(hass) == entry.entity_id
