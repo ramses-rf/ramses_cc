@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -24,6 +25,7 @@ from custom_components.ramses_cc.discovery import (
     DiscoveryManager,
     DiscoveryStatus,
 )
+from ramses_rf.exceptions import CommandInvalid
 
 discovery_scan = pytest.importorskip("ramses_rf.discovery_scan")
 
@@ -356,6 +358,79 @@ async def test_set_bypass_position(writer: MagicMock) -> None:
         )
     writer.client = None
     with pytest.raises(HomeAssistantError):
+        await api.async_set_bypass_position(
+            writer, "32:153289", "auto", context=None
+        )
+
+
+@pytest.mark.parametrize("mode", [None, "bogus"])
+async def test_set_bypass_position_invalid_mode(
+    writer: MagicMock, mode: Any
+) -> None:
+    # Act / Assert
+    with pytest.raises(ServiceValidationError, match="Invalid bypass mode"):
+        await api.async_set_bypass_position(
+            writer, "32:153289", mode, context=None
+        )
+    writer.client.dispatcher.send.assert_not_called()
+
+
+async def test_set_bypass_position_requires_bound_remote(
+    writer: MagicMock,
+) -> None:
+    # Arrange
+    device = MagicMock()
+    device.get_bound_rem.return_value = None
+    device.get_strategy.return_value.requires_bound_remote = True
+    device.hgi.id = "18:000001"
+    writer.client.device_registry.device_by_id = {"32:153289": device}
+    writer.client.dispatcher.send = AsyncMock()
+
+    # Act / Assert
+    with pytest.raises(ServiceValidationError, match="bound remote"):
+        await api.async_set_bypass_position(
+            writer, "32:153289", "auto", context=None
+        )
+    writer.client.dispatcher.send.assert_not_called()
+
+
+async def test_set_bypass_position_uses_gateway_without_remote(
+    writer: MagicMock,
+) -> None:
+    # Arrange
+    device = MagicMock()
+    device.get_bound_rem.return_value = None
+    device.get_strategy.return_value.requires_bound_remote = False
+    device.hgi.id = "18:000001"
+    writer.client.device_registry.device_by_id = {"32:153289": device}
+    writer.client.dispatcher.send = AsyncMock()
+
+    # Act
+    with patch.object(api, "Intent") as intent:
+        await api.async_set_bypass_position(
+            writer, "32:153289", "off", context=None
+        )
+
+    # Assert
+    assert str(intent.call_args.kwargs["src"].id) == "18:000001"
+    writer.client.dispatcher.send.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "send_error",
+    [CommandInvalid("invalid command"), ValueError("invalid mode")],
+)
+async def test_set_bypass_position_translates_command_errors(
+    writer: MagicMock, send_error: Exception
+) -> None:
+    # Arrange
+    device = MagicMock()
+    device.get_bound_rem.return_value = "29:123456"
+    writer.client.device_registry.device_by_id = {"32:153289": device}
+    writer.client.dispatcher.send = AsyncMock(side_effect=send_error)
+
+    # Act / Assert
+    with pytest.raises(ServiceValidationError, match="Cannot set the bypass"):
         await api.async_set_bypass_position(
             writer, "32:153289", "auto", context=None
         )

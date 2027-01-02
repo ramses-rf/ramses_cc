@@ -27,7 +27,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from copy import deepcopy
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import probatio as prob
 from homeassistant.core import Context, HomeAssistant, ServiceCall
@@ -39,6 +39,7 @@ from homeassistant.exceptions import (
 from ramses_rf.address import Address
 from ramses_rf.commands.core import Command as Intent
 from ramses_rf.enums import Action
+from ramses_rf.exceptions import CommandInvalid
 from ramses_rf.schemas import SCH_GLOBAL_SCHEMAS
 from ramses_tx import Priority
 from ramses_tx.exceptions import (
@@ -103,6 +104,8 @@ __all__ = [
 # Increased on every breaking change of this module; additions do not
 # count, consumers detect those with hasattr().
 API_VERSION: Final = 1
+
+_BYPASS_MODES: Final = ("auto", "off", "on")
 
 
 def get_coordinator(hass: HomeAssistant) -> RamsesCoordinator | None:
@@ -460,6 +463,14 @@ async def async_write_schema(
 ) -> dict[str, Any]:
     """Validate and save the system schema.
 
+    This is a low-level full-schema primitive, not the schema editor as
+    a service.  It does not reconcile ``device_comments``, scan state or
+    discovery metadata with devices that were moved or removed.  A
+    caller that changes the topology must keep that metadata consistent:
+    topology sync can treat stale zone information in ``device_comments``
+    as RF evidence and undo the write.  Higher-level device and zone
+    mutation operations are planned separately.
+
     :param coordinator: The ramses_cc coordinator.
     :type coordinator: RamsesCoordinator
     :param schema: The full schema, as from :func:`get_schema`.
@@ -559,41 +570,59 @@ async def async_send_packet(
 async def async_set_bypass_position(
     coordinator: RamsesCoordinator,
     device_id: str,
-    mode: str,
+    mode: Literal["auto", "off", "on"],
     *,
     context: Context | None,
 ) -> None:
     """Set the bypass of a ventilation unit.
 
-    The command comes from the bound remote of the unit, or from the
-    gateway when there is none.  Units do not reply to it.
+    The command comes from the bound remote of the unit.  When there is
+    none, it comes from the gateway, unless the unit is known to accept
+    writes only from a bound remote.  Units do not reply to the command.
 
     :param coordinator: The ramses_cc coordinator.
     :type coordinator: RamsesCoordinator
     :param device_id: The ventilation unit.
     :type device_id: str
-    :param mode: The bypass mode as ramses_rf names it.
-    :type mode: str
+    :param mode: The bypass mode: ``auto``, ``off`` or ``on``.
+    :type mode: Literal["auto", "off", "on"]
     :param context: The context of the user, or None.
     :type context: Context | None
     :raises Unauthorized: When the user is not an administrator.
-    :raises ServiceValidationError: When the unit is not known.
+    :raises ServiceValidationError: When the mode or unit is not valid,
+        or the unit cannot accept the command from the available source.
     :raises HomeAssistantError: When it cannot be sent.
     :returns: None
     :rtype: None
     """
     await _async_verify(coordinator, context, "set_bypass_position")
+    if mode not in _BYPASS_MODES:
+        raise ServiceValidationError(
+            f"Invalid bypass mode: {mode!r}; use auto, off or on"
+        )
     if (client := coordinator.client) is None:
         raise HomeAssistantError("RAMSES RF client is not initialized")
     device = client.device_registry.device_by_id.get(DeviceIdT(device_id))
     if device is None:
         raise ServiceValidationError(f"Unknown device: {device_id}")
+
     get_bound_rem = getattr(device, "get_bound_rem", None)
-    src_id = (get_bound_rem() if callable(get_bound_rem) else None) or (
-        getattr(getattr(device, "hgi", None), "id", None)
-    )
+    src_id = get_bound_rem() if callable(get_bound_rem) else None
     if not src_id:
-        raise HomeAssistantError(f"No source to send to {device_id} from")
+        get_strategy = getattr(device, "get_strategy", None)
+        strategy = get_strategy() if callable(get_strategy) else None
+        if getattr(strategy, "requires_bound_remote", False) is True:
+            raise ServiceValidationError(
+                f"{device_id} only accepts bypass commands from a bound "
+                "remote, but none is bound"
+            )
+        src_id = getattr(getattr(device, "hgi", None), "id", None)
+    if not src_id:
+        raise ServiceValidationError(
+            f"{device_id} cannot receive bypass commands: no bound "
+            "remote or gateway source"
+        )
+
     intent = Intent(
         src=Address(DeviceIdT(src_id)),
         dst=Address(DeviceIdT(device_id)),
@@ -604,6 +633,10 @@ async def async_set_bypass_position(
         await client.dispatcher.send(
             intent, priority=Priority.HIGH, wait_for_reply=False
         )
+    except (CommandInvalid, ValueError) as err:
+        raise ServiceValidationError(
+            f"Cannot set the bypass of {device_id}: {err}"
+        ) from err
     except (
         ProtocolSendFailed,
         ProtocolTimeoutError,
