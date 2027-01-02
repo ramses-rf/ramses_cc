@@ -101,13 +101,20 @@ def service_admin_enforcement_enabled(hass: HomeAssistant) -> bool:
 async def async_verify_service_admin(
     call: ServiceCall, service_name: str
 ) -> None:
-    """Verify that a user-context service call is made by an admin.
+    """Verify that a user-context service call is made by an admin."""
+    await async_verify_admin(call.hass, call.context, service_name)
+
+
+async def async_verify_admin(
+    hass: HomeAssistant, context: Context, service_name: str
+) -> None:
+    """Verify that an action in a user context is made by an admin.
 
     Calls without a user id are system/automation calls and remain allowed.
     Unknown users are always rejected when enforcement is enabled. When the
     compatibility option disables enforcement, no user lookup is performed.
     """
-    user_id = call.context.user_id
+    user_id = context.user_id
     if user_id is None:
         return
 
@@ -115,8 +122,8 @@ async def async_verify_service_admin(
     if not full_service_name.startswith(f"{DOMAIN}."):
         full_service_name = f"{DOMAIN}.{service_name}"
 
-    if not service_admin_enforcement_enabled(call.hass):
-        logged = call.hass.data.setdefault(DATA_ADMIN_BYPASS_LOGGED, set())
+    if not service_admin_enforcement_enabled(hass):
+        logged = hass.data.setdefault(DATA_ADMIN_BYPASS_LOGGED, set())
         if full_service_name not in logged:
             _LOGGER.warning(
                 "%s called while service admin enforcement is disabled",
@@ -125,13 +132,13 @@ async def async_verify_service_admin(
             logged.add(full_service_name)
         return
 
-    user = await call.hass.auth.async_get_user(user_id)
+    user = await hass.auth.async_get_user(user_id)
     if user is None:
-        raise UnknownUser(context=call.context)
+        raise UnknownUser(context=context)
     if user.is_admin:
         return
 
-    raise RamsesAdminRequiredError(call.context, full_service_name)
+    raise RamsesAdminRequiredError(context, full_service_name)
 
 
 def admin_guarded_domain_service(handler: ServiceHandler) -> ServiceHandler:
